@@ -168,4 +168,38 @@ class EventRepository(IEventRepository):
             .limit(1)
         )
         return result.scalar_one_or_none()
+    
+    async def keyword_search(
+        self,
+        user_id: UUID,
+        query: str,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: int = 10
+    ) -> List[Event]:
+        """关键词搜索（在 OCR 文本、窗口标题、应用名中搜索）"""
+        from sqlalchemy import or_
+        
+        conditions = [
+            Event.user_id == user_id,
+            or_(
+                Event.ocr_text.ilike(f"%{query}%"),
+                Event.window_title.ilike(f"%{query}%"),
+                Event.app_name.ilike(f"%{query}%"),
+                Event.ocr_summary.ilike(f"%{query}%")
+            )
+        ]
+        
+        if start_time:
+            conditions.append(Event.timestamp >= start_time)
+        if end_time:
+            conditions.append(Event.timestamp <= end_time)
+        
+        result = await self.session.execute(
+            select(Event)
+            .where(*conditions)
+            .order_by(Event.timestamp.desc())
+            .limit(limit)
+        )
+        return list(result.scalars().all())
 

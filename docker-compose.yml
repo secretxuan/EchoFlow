@@ -28,6 +28,7 @@ services:
       - MINIO_SECRET_KEY=minioadmin
       - MINIO_BUCKET=echoflow
       - MINIO_SECURE=false
+      - MINIO_PUBLIC_URL=http://localhost:9000
       - DEBUG=false
     env_file:
       - ./echoflow_backend/.env
@@ -117,6 +118,7 @@ services:
     volumes:
       - minio_data:/data
     ports:
+      - "9000:9000"  # MinIO API (外部访问图片)
       - "9001:9001"  # MinIO 控制台
     networks:
       - echoflow-network

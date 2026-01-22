@@ -165,7 +165,12 @@ class MinIOStorage(IFileStorage):
             raise StorageException(f"Failed to check file existence: {e}")
     
     def get_url(self, path: str) -> str:
-        """获取文件访问 URL"""
+        """获取文件访问 URL（使用外部可访问的地址）"""
+        # 优先使用配置的公开 URL
+        if settings.MINIO_PUBLIC_URL:
+            base_url = settings.MINIO_PUBLIC_URL.rstrip('/')
+            return f"{base_url}/{self.bucket}/{path}"
+        # 否则使用 endpoint
         protocol = "https" if self.secure else "http"
         return f"{protocol}://{self.endpoint}/{self.bucket}/{path}"
     

@@ -125,7 +125,8 @@ class GeminiProvider(BaseLLMProvider):
                 "max_tokens": max_tokens
             }
             
-            response = await self._client.post("/v1/chat/completions", json=payload)
+            # 代理 API 可能使用 /chat/completions 或 /v1/chat/completions
+            response = await self._client.post("/chat/completions", json=payload)
             response.raise_for_status()
             
             data = response.json()
@@ -221,7 +222,7 @@ class GeminiProvider(BaseLLMProvider):
                 "stream": True
             }
             
-            async with self._client.stream("POST", "/v1/chat/completions", json=payload) as response:
+            async with self._client.stream("POST", "/chat/completions", json=payload) as response:
                 response.raise_for_status()
                 
                 async for line in response.aiter_lines():
@@ -297,7 +298,7 @@ class GeminiProvider(BaseLLMProvider):
                 "input": text
             }
             
-            response = await self._client.post("/v1/embeddings", json=payload)
+            response = await self._client.post("/embeddings", json=payload)
             response.raise_for_status()
             
             data = response.json()

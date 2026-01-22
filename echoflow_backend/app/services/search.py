@@ -34,37 +34,70 @@ class SearchService:
     ) -> dict:
         """
         语义搜索
-        使用向量相似度搜索相关事件
+        尝试使用向量相似度搜索，如果不可用则降级为关键词搜索
         """
-        # 获取 embedding provider
-        embedding_provider = self.llm_factory.get_embedding_provider()
-        
-        # 生成查询向量
-        query_embedding = await embedding_provider.generate_embedding(query)
-        
-        # 执行向量搜索
-        results = await self.event_repo.vector_search(
-            user_id=user_id,
-            query_vector=query_embedding.embedding,
-            top_k=top_k,
-            start_time=start_time,
-            end_time=end_time
-        )
-        
-        # 转换结果
         search_results = []
-        for event, score in results:
-            search_results.append(SearchResult(
-                event=EventResponse.model_validate(event),
-                score=score,
-                highlight=self._generate_highlight(event, query)
-            ))
+        
+        try:
+            # 尝试使用 embedding 进行语义搜索
+            embedding_provider = self.llm_factory.get_embedding_provider()
+            query_embedding = await embedding_provider.generate_embedding(query)
+            
+            # 执行向量搜索
+            results = await self.event_repo.vector_search(
+                user_id=user_id,
+                query_vector=query_embedding.embedding,
+                top_k=top_k,
+                start_time=start_time,
+                end_time=end_time
+            )
+            
+            # 转换结果
+            for event, score in results:
+                search_results.append(SearchResult(
+                    event=EventResponse.model_validate(event),
+                    score=score,
+                    highlight=self._generate_highlight(event, query)
+                ))
+        except Exception as e:
+            # Embedding 不可用，使用关键词搜索降级
+            print(f"Semantic search failed, falling back to keyword search: {e}")
+            results = await self._keyword_search(
+                user_id=user_id,
+                query=query,
+                start_time=start_time,
+                end_time=end_time,
+                limit=top_k
+            )
+            for event in results:
+                search_results.append(SearchResult(
+                    event=EventResponse.model_validate(event),
+                    score=1.0,  # 关键词匹配默认分数
+                    highlight=self._generate_highlight(event, query)
+                ))
         
         return {
             "query": query,
             "results": search_results,
             "total": len(search_results)
         }
+    
+    async def _keyword_search(
+        self,
+        user_id: UUID,
+        query: str,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: int = 10
+    ) -> List[Event]:
+        """关键词搜索（降级方案）"""
+        return await self.event_repo.keyword_search(
+            user_id=user_id,
+            query=query,
+            start_time=start_time,
+            end_time=end_time,
+            limit=limit
+        )
     
     async def ask_question(
         self,
@@ -85,17 +118,20 @@ class SearchService:
             if event and event.user_id == user_id:
                 context_events.append(event)
         
-        # 如果包含历史，进行语义搜索
+        # 如果包含历史，进行搜索（语义或关键词）
         if include_history:
-            search_result = await self.semantic_search(
-                user_id=user_id,
-                query=question,
-                top_k=5
-            )
-            for item in search_result["results"]:
-                event = await self.event_repo.get_by_id(item.event.id)
-                if event:
-                    context_events.append(event)
+            try:
+                search_result = await self.semantic_search(
+                    user_id=user_id,
+                    query=question,
+                    top_k=5
+                )
+                for item in search_result["results"]:
+                    event = await self.event_repo.get_by_id(item.event.id)
+                    if event and event not in context_events:
+                        context_events.append(event)
+            except Exception as e:
+                print(f"Search failed in ask_question: {e}")
         
         # 构建上下文
         context = self._build_context_for_qa(context_events)

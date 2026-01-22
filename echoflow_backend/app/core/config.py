@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     MINIO_SECRET_KEY: str = "minioadmin"
     MINIO_BUCKET: str = "echoflow"
     MINIO_SECURE: bool = False
+    MINIO_PUBLIC_URL: str = ""  # 外部访问 URL，如 http://localhost:9000，留空则使用 MINIO_ENDPOINT
     
     # ===== LLM 配置 (可自定义) =====
     LLM_PROVIDER: Literal["gemini", "openai", "claude"] = "gemini"

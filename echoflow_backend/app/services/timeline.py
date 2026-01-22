@@ -9,6 +9,24 @@ from uuid import UUID
 from app.domain.models import Event
 from app.domain.schemas import TimelineFrame
 from app.infrastructure.repositories import EventRepository
+from app.core.config import settings
+
+
+def fix_minio_url(url: Optional[str]) -> Optional[str]:
+    """修复 MinIO URL，将内部地址替换为外部可访问地址"""
+    if not url:
+        return url
+    # 如果配置了公共 URL，使用它替换内部地址
+    if settings.MINIO_PUBLIC_URL:
+        # 替换 http://minio:9000 为配置的公共 URL
+        internal_patterns = [
+            f"http://minio:9000",
+            f"http://{settings.MINIO_ENDPOINT}",
+        ]
+        for pattern in internal_patterns:
+            if pattern in url:
+                return url.replace(pattern, settings.MINIO_PUBLIC_URL.rstrip('/'))
+    return url
 
 
 class TimelineService:
@@ -61,9 +79,10 @@ class TimelineService:
             context = self._build_context(event)
             
             frames.append(TimelineFrame(
+                id=str(event.id),
                 time=event.timestamp,
-                img_url=event.screenshot_url or "",
-                thumbnail_url=event.thumbnail_url,
+                img_url=fix_minio_url(event.screenshot_url) or "",
+                thumbnail_url=fix_minio_url(event.thumbnail_url),
                 context=context,
                 activity_type=event.activity_type
             ))
@@ -122,9 +141,10 @@ class TimelineService:
             "activity_distribution": activity_counts,
             "key_frames": [
                 TimelineFrame(
+                    id=str(e.id),
                     time=e.timestamp,
-                    img_url=e.screenshot_url or "",
-                    thumbnail_url=e.thumbnail_url,
+                    img_url=fix_minio_url(e.screenshot_url) or "",
+                    thumbnail_url=fix_minio_url(e.thumbnail_url),
                     context=self._build_context(e),
                     activity_type=e.activity_type
                 ) for e in key_frames

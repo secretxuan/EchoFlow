@@ -156,6 +156,7 @@ class TimelineQuery(BaseModel):
 
 class TimelineFrame(BaseModel):
     """时间轴帧"""
+    id: Optional[str] = None
     time: datetime
     img_url: str
     thumbnail_url: Optional[str]
