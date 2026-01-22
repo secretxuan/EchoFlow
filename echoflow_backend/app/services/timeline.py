@@ -1,0 +1,178 @@
+"""
+时间轴服务
+处理帧列表、时间轴查询
+"""
+from datetime import datetime
+from typing import List, Optional
+from uuid import UUID
+
+from app.domain.models import Event
+from app.domain.schemas import TimelineFrame
+from app.infrastructure.repositories import EventRepository
+
+
+class TimelineService:
+    """时间轴服务"""
+    
+    def __init__(self, event_repo: EventRepository):
+        self.event_repo = event_repo
+    
+    async def get_frames(
+        self,
+        user_id: UUID,
+        start_time: datetime,
+        end_time: datetime,
+        app_filter: Optional[str] = None,
+        activity_type: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0
+    ) -> dict:
+        """
+        获取时间范围内的帧列表
+        返回: {"frames": List[TimelineFrame], "total": int}
+        """
+        # 获取事件
+        events = await self.event_repo.find_by_time_range(
+            user_id=user_id,
+            start=start_time,
+            end=end_time,
+            limit=limit,
+            offset=offset
+        )
+        
+        # 获取总数
+        total = await self.event_repo.count_by_time_range(
+            user_id=user_id,
+            start=start_time,
+            end=end_time
+        )
+        
+        # 应用过滤器
+        if app_filter:
+            events = [e for e in events if e.app_name and app_filter.lower() in e.app_name.lower()]
+        
+        if activity_type:
+            events = [e for e in events if e.activity_type == activity_type]
+        
+        # 转换为响应格式
+        frames = []
+        for event in events:
+            # 构建上下文信息
+            context = self._build_context(event)
+            
+            frames.append(TimelineFrame(
+                time=event.timestamp,
+                img_url=event.screenshot_url or "",
+                thumbnail_url=event.thumbnail_url,
+                context=context,
+                activity_type=event.activity_type
+            ))
+        
+        return {
+            "frames": frames,
+            "total": total
+        }
+    
+    async def get_daily_summary(
+        self,
+        user_id: UUID,
+        date: datetime
+    ) -> dict:
+        """
+        获取某一天的活动摘要
+        用于首页展示
+        """
+        # 获取当天开始和结束时间
+        start_of_day = date.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_of_day = date.replace(hour=23, minute=59, second=59, microsecond=999999)
+        
+        # 获取所有事件
+        events = await self.event_repo.find_by_time_range(
+            user_id=user_id,
+            start=start_of_day,
+            end=end_of_day,
+            limit=10000  # 获取全部
+        )
+        
+        if not events:
+            return {
+                "total_events": 0,
+                "app_distribution": {},
+                "activity_distribution": {},
+                "key_frames": [],
+                "time_range": None
+            }
+        
+        # 统计应用分布
+        app_counts = {}
+        activity_counts = {}
+        
+        for event in events:
+            if event.app_name:
+                app_counts[event.app_name] = app_counts.get(event.app_name, 0) + 1
+            if event.activity_type:
+                activity_counts[event.activity_type] = activity_counts.get(event.activity_type, 0) + 1
+        
+        # 选择关键帧（每小时选一帧）
+        key_frames = self._select_key_frames(events, interval_minutes=60)
+        
+        return {
+            "total_events": len(events),
+            "app_distribution": app_counts,
+            "activity_distribution": activity_counts,
+            "key_frames": [
+                TimelineFrame(
+                    time=e.timestamp,
+                    img_url=e.screenshot_url or "",
+                    thumbnail_url=e.thumbnail_url,
+                    context=self._build_context(e),
+                    activity_type=e.activity_type
+                ) for e in key_frames
+            ],
+            "time_range": {
+                "start": events[0].timestamp if events else None,
+                "end": events[-1].timestamp if events else None
+            }
+        }
+    
+    def _build_context(self, event: Event) -> str:
+        """构建事件上下文描述"""
+        parts = []
+        
+        if event.activity_type:
+            parts.append(event.activity_type.capitalize())
+        
+        if event.app_name:
+            parts.append(f"in {event.app_name}")
+        
+        if event.window_title:
+            # 截断长标题
+            title = event.window_title[:50] + "..." if len(event.window_title) > 50 else event.window_title
+            parts.append(f'"{title}"')
+        
+        return " ".join(parts) if parts else "Unknown activity"
+    
+    def _select_key_frames(
+        self, 
+        events: List[Event], 
+        interval_minutes: int = 60
+    ) -> List[Event]:
+        """选择关键帧（每隔 interval_minutes 选一帧）"""
+        if not events:
+            return []
+        
+        key_frames = []
+        last_selected_time = None
+        
+        for event in events:
+            if last_selected_time is None:
+                key_frames.append(event)
+                last_selected_time = event.timestamp
+            else:
+                time_diff = (event.timestamp - last_selected_time).total_seconds() / 60
+                if time_diff >= interval_minutes:
+                    key_frames.append(event)
+                    last_selected_time = event.timestamp
+        
+        return key_frames[:10]  # 最多返回 10 帧
+

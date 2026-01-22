@@ -1,0 +1,184 @@
+"""
+搜索服务
+处理语义搜索和 AI 问答
+"""
+from datetime import datetime
+from typing import List, Optional
+from uuid import UUID
+
+from app.domain.models import Event
+from app.domain.schemas import SearchResult, EventResponse
+from app.infrastructure.repositories import EventRepository
+from app.infrastructure.llm import LLMProviderFactory
+from app.interfaces.llm import LLMMessage
+
+
+class SearchService:
+    """搜索服务"""
+    
+    def __init__(
+        self,
+        event_repo: EventRepository,
+        llm_factory: LLMProviderFactory
+    ):
+        self.event_repo = event_repo
+        self.llm_factory = llm_factory
+    
+    async def semantic_search(
+        self,
+        user_id: UUID,
+        query: str,
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        top_k: int = 10
+    ) -> dict:
+        """
+        语义搜索
+        使用向量相似度搜索相关事件
+        """
+        # 获取 embedding provider
+        embedding_provider = self.llm_factory.get_embedding_provider()
+        
+        # 生成查询向量
+        query_embedding = await embedding_provider.generate_embedding(query)
+        
+        # 执行向量搜索
+        results = await self.event_repo.vector_search(
+            user_id=user_id,
+            query_vector=query_embedding.embedding,
+            top_k=top_k,
+            start_time=start_time,
+            end_time=end_time
+        )
+        
+        # 转换结果
+        search_results = []
+        for event, score in results:
+            search_results.append(SearchResult(
+                event=EventResponse.model_validate(event),
+                score=score,
+                highlight=self._generate_highlight(event, query)
+            ))
+        
+        return {
+            "query": query,
+            "results": search_results,
+            "total": len(search_results)
+        }
+    
+    async def ask_question(
+        self,
+        user_id: UUID,
+        question: str,
+        context_event_id: Optional[UUID] = None,
+        include_history: bool = True
+    ) -> dict:
+        """
+        AI 问答
+        基于历史数据回答用户问题
+        """
+        # 如果指定了特定事件，获取它
+        context_events = []
+        
+        if context_event_id:
+            event = await self.event_repo.get_by_id(context_event_id)
+            if event and event.user_id == user_id:
+                context_events.append(event)
+        
+        # 如果包含历史，进行语义搜索
+        if include_history:
+            search_result = await self.semantic_search(
+                user_id=user_id,
+                query=question,
+                top_k=5
+            )
+            for item in search_result["results"]:
+                event = await self.event_repo.get_by_id(item.event.id)
+                if event:
+                    context_events.append(event)
+        
+        # 构建上下文
+        context = self._build_context_for_qa(context_events)
+        
+        # 调用 LLM 生成回答
+        llm_provider = self.llm_factory.get_provider()
+        
+        messages = [
+            LLMMessage(
+                role="system",
+                content="""你是 EchoFlow 的智能助手，帮助用户回忆和分析他们的屏幕活动历史。
+基于提供的屏幕记录上下文，回答用户的问题。
+如果上下文中没有相关信息，诚实地告诉用户。
+回答要简洁、准确、有帮助。"""
+            ),
+            LLMMessage(
+                role="user",
+                content=f"""基于以下屏幕活动记录回答问题:
+
+{context}
+
+问题: {question}
+
+请根据上述记录提供准确的回答。如果记录中没有相关信息，请说明。"""
+            )
+        ]
+        
+        response = await llm_provider.generate_text(messages)
+        
+        return {
+            "question": question,
+            "answer": response.content,
+            "related_events": [EventResponse.model_validate(e) for e in context_events[:5]],
+            "confidence": None  # TODO: 计算置信度
+        }
+    
+    def _generate_highlight(self, event: Event, query: str) -> Optional[str]:
+        """生成搜索结果高亮"""
+        if not event.ocr_text:
+            return None
+        
+        # 简单的关键词匹配高亮
+        query_words = query.lower().split()
+        text = event.ocr_text
+        
+        for word in query_words:
+            if word in text.lower():
+                # 找到包含关键词的片段
+                idx = text.lower().find(word)
+                start = max(0, idx - 50)
+                end = min(len(text), idx + len(word) + 50)
+                snippet = text[start:end]
+                if start > 0:
+                    snippet = "..." + snippet
+                if end < len(text):
+                    snippet = snippet + "..."
+                return snippet
+        
+        # 返回前 100 字符
+        return text[:100] + "..." if len(text) > 100 else text
+    
+    def _build_context_for_qa(self, events: List[Event]) -> str:
+        """构建 QA 上下文"""
+        if not events:
+            return "没有找到相关的屏幕记录。"
+        
+        context_parts = []
+        for i, event in enumerate(events, 1):
+            parts = [f"记录 {i}:"]
+            parts.append(f"  时间: {event.timestamp.strftime('%Y-%m-%d %H:%M:%S')}")
+            
+            if event.app_name:
+                parts.append(f"  应用: {event.app_name}")
+            
+            if event.window_title:
+                parts.append(f"  窗口: {event.window_title}")
+            
+            if event.ocr_text:
+                # 截断过长的文本
+                ocr = event.ocr_text[:500] + "..." if len(event.ocr_text) > 500 else event.ocr_text
+                parts.append(f"  内容: {ocr}")
+            
+            context_parts.append("\n".join(parts))
+        
+        return "\n\n".join(context_parts)
+

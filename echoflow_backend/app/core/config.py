@@ -1,0 +1,100 @@
+"""
+EchoFlow 配置管理
+支持通过环境变量自定义 LLM 提供商和其他配置
+"""
+from typing import Literal, Optional
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """应用配置类，从环境变量读取配置"""
+    
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore"
+    )
+    
+    # ===== 应用配置 =====
+    APP_NAME: str = "EchoFlow"
+    APP_VERSION: str = "1.0.0"
+    DEBUG: bool = False
+    SECRET_KEY: str = Field(default="change-this-secret-key-in-production")
+    
+    # ===== API 配置 =====
+    API_V1_PREFIX: str = "/api/v1"
+    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:5173"]
+    
+    # ===== 数据库配置 =====
+    DATABASE_URL: str = "postgresql+asyncpg://echo:flowpass@localhost:5432/echoflow"
+    DATABASE_POOL_SIZE: int = 10
+    DATABASE_MAX_OVERFLOW: int = 20
+    
+    # ===== Redis 配置 =====
+    REDIS_URL: str = "redis://localhost:6379/0"
+    
+    # ===== MinIO/S3 配置 =====
+    MINIO_ENDPOINT: str = "localhost:9000"
+    MINIO_ACCESS_KEY: str = "minioadmin"
+    MINIO_SECRET_KEY: str = "minioadmin"
+    MINIO_BUCKET: str = "echoflow"
+    MINIO_SECURE: bool = False
+    
+    # ===== LLM 配置 (可自定义) =====
+    LLM_PROVIDER: Literal["gemini", "openai", "claude"] = "gemini"
+    LLM_API_KEY: str = ""
+    LLM_MODEL: str = ""  # 留空则使用默认模型
+    LLM_BASE_URL: Optional[str] = None  # 可选，自定义 API 端点
+    LLM_TEMPERATURE: float = 0.7
+    LLM_MAX_TOKENS: int = 4096
+    
+    # ===== Embedding 配置 =====
+    EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
+    EMBEDDING_API_KEY: str = ""  # 留空则使用 LLM_API_KEY
+    EMBEDDING_MODEL: str = ""  # 留空则使用默认模型
+    EMBEDDING_DIMENSION: int = 1536  # OpenAI ada-002 默认维度
+    
+    # ===== JWT 配置 =====
+    JWT_SECRET_KEY: str = Field(default="jwt-secret-change-in-production")
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    
+    # ===== 日报配置 =====
+    REPORT_GENERATION_HOUR: int = 20  # 默认每晚 20:00 生成日报
+    REPORT_TIMEZONE: str = "Asia/Shanghai"
+    
+    @property
+    def effective_llm_model(self) -> str:
+        """获取实际使用的 LLM 模型名称"""
+        if self.LLM_MODEL:
+            return self.LLM_MODEL
+        # 默认模型
+        defaults = {
+            "gemini": "gemini-2.0-flash",
+            "openai": "gpt-4o-mini",
+            "claude": "claude-3-5-sonnet-20241022"
+        }
+        return defaults.get(self.LLM_PROVIDER, "gemini-2.0-flash")
+    
+    @property
+    def effective_embedding_model(self) -> str:
+        """获取实际使用的 Embedding 模型名称"""
+        if self.EMBEDDING_MODEL:
+            return self.EMBEDDING_MODEL
+        defaults = {
+            "gemini": "text-embedding-004",
+            "openai": "text-embedding-3-small"
+        }
+        return defaults.get(self.EMBEDDING_PROVIDER, "text-embedding-004")
+    
+    @property
+    def effective_embedding_api_key(self) -> str:
+        """获取 Embedding API Key"""
+        return self.EMBEDDING_API_KEY or self.LLM_API_KEY
+
+
+settings = Settings()
+
