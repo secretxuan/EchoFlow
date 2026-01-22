@@ -2,7 +2,7 @@
  * EchoFlow Desktop - Main Process
  * 负责系统托盘、窗口管理、截图调度
  */
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, NativeImage } from 'electron'
 import * as path from 'path'
 import Store from 'electron-store'
 import { CaptureService } from './services/capture'
@@ -10,10 +10,13 @@ import { UploadService } from './services/upload'
 import { PrivacyService } from './services/privacy'
 import { StoreSchema } from './services/types'
 
+// 扩展 app 类型以支持 isQuitting
+let isQuitting = false
+
 // 配置存储
 const store = new Store<StoreSchema>({
   defaults: {
-    apiBaseUrl: 'http://localhost:8000/api/v1',
+    apiBaseUrl: 'http://localhost/api/v1',  // Docker 部署后通过 nginx 代理
     accessToken: '',
     refreshToken: '',
     captureInterval: 5000, // 5秒
@@ -33,13 +36,19 @@ let privacyService: PrivacyService | null = null
 
 // 创建主窗口
 function createWindow() {
+  // 获取屏幕尺寸，窗口居中显示
+  const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize
+  
   mainWindow = new BrowserWindow({
-    width: 400,
-    height: 500,
-    show: false,
-    frame: false,
+    width: 420,
+    height: 600,
+    x: Math.round((screenWidth - 420) / 2),
+    y: Math.round((screenHeight - 600) / 2),
+    show: true, // 默认显示窗口
+    frame: true, // 显示窗口边框（包含关闭按钮）
     resizable: false,
-    skipTaskbar: true,
+    skipTaskbar: false, // 在任务栏显示
+    titleBarStyle: 'hiddenInset', // macOS 隐藏标题栏但保留控制按钮
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -58,21 +67,64 @@ function createWindow() {
       const localFile = path.join(__dirname, '../renderer/index.html')
       mainWindow?.loadFile(localFile).catch(console.error)
     })
+    // 开发模式打开 DevTools
+    mainWindow.webContents.openDevTools({ mode: 'detach' })
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
 
-  // 点击外部关闭窗口
-  mainWindow.on('blur', () => {
-    mainWindow?.hide()
+  // 窗口关闭时隐藏到托盘而不是退出
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
   })
+}
+
+// 创建托盘图标（动态生成）
+function createTrayIcon(): NativeImage {
+  // 创建一个 16x16 的简单图标
+  const size = 16
+  const canvas = Buffer.alloc(size * size * 4) // RGBA
+  
+  // 绘制一个紫色圆形图标
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const idx = (y * size + x) * 4
+      const dx = x - size / 2
+      const dy = y - size / 2
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      
+      if (dist < size / 2 - 1) {
+        // 内部填充 - 紫色渐变
+        canvas[idx] = 99      // R
+        canvas[idx + 1] = 102 // G
+        canvas[idx + 2] = 241 // B (primary color)
+        canvas[idx + 3] = 255 // A
+      } else if (dist < size / 2) {
+        // 边缘抗锯齿
+        const alpha = Math.max(0, 255 * (size / 2 - dist))
+        canvas[idx] = 99
+        canvas[idx + 1] = 102
+        canvas[idx + 2] = 241
+        canvas[idx + 3] = Math.round(alpha)
+      } else {
+        // 透明
+        canvas[idx] = 0
+        canvas[idx + 1] = 0
+        canvas[idx + 2] = 0
+        canvas[idx + 3] = 0
+      }
+    }
+  }
+  
+  return nativeImage.createFromBuffer(canvas, { width: size, height: size })
 }
 
 // 创建系统托盘
 function createTray() {
-  // 创建托盘图标
-  const iconPath = path.join(__dirname, '../../assets/tray-icon.png')
-  const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
+  const icon = createTrayIcon()
   
   tray = new Tray(icon)
   tray.setToolTip('EchoFlow - 智能记忆助手')
@@ -130,7 +182,14 @@ function updateTrayMenu() {
     {
       label: '打开 Web 面板',
       click: () => {
-        require('electron').shell.openExternal('http://localhost:5173')
+        require('electron').shell.openExternal('http://localhost')
+      }
+    },
+    {
+      label: '显示窗口',
+      click: () => {
+        mainWindow?.show()
+        mainWindow?.focus()
       }
     },
     { type: 'separator' },
@@ -300,15 +359,12 @@ app.whenReady().then(async () => {
 
 // 所有窗口关闭时
 app.on('window-all-closed', () => {
-  // macOS 上保持应用运行
-  if (process.platform !== 'darwin') {
-    // Windows/Linux 上也保持运行（托盘应用）
-    // app.quit()
-  }
+  // 保持应用运行（托盘应用）
 })
 
 // 应用退出前清理
 app.on('before-quit', () => {
+  isQuitting = true
   captureService?.stop()
 })
 
