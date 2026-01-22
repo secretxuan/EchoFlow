@@ -124,7 +124,7 @@ class EventRepository(IEventRepository):
                 p_hash=row.p_hash,
                 privacy_level=row.privacy_level,
                 activity_type=row.activity_type,
-                metadata=row.metadata,
+                event_metadata=row.event_metadata,
                 created_at=row.created_at
             )
             results.append((event, row.similarity))

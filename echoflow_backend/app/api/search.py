@@ -103,8 +103,8 @@ async def ask_question(
 @router.post("/ask/stream")
 async def ask_question_stream(
     data: AskQuestion,
-    user_id: str = Depends(CurrentUserId),
-    db: DBSession = Depends()
+    user_id: CurrentUserId,
+    db: DBSession
 ):
     """
     AI 问答（流式响应）

@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
     EMBEDDING_API_KEY: str = ""  # 留空则使用 LLM_API_KEY
     EMBEDDING_MODEL: str = ""  # 留空则使用默认模型
-    EMBEDDING_DIMENSION: int = 1536  # OpenAI ada-002 默认维度
+    EMBEDDING_DIMENSION: int = 768  # Gemini text-embedding-004 维度（OpenAI 为 1536）
     
     # ===== JWT 配置 =====
     JWT_SECRET_KEY: str = Field(default="jwt-secret-change-in-production")

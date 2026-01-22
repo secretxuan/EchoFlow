@@ -35,7 +35,7 @@ class CaptureService:
         ocr_text: Optional[str] = None,
         is_sensitive: bool = False,
         p_hash: Optional[str] = None,
-        metadata: Optional[dict] = None
+        event_metadata: Optional[dict] = None
     ) -> Event:
         """
         上传帧/截图
@@ -83,7 +83,7 @@ class CaptureService:
             thumbnail_url=thumbnail_url,
             p_hash=p_hash,
             privacy_level=privacy_level,
-            metadata=metadata
+            event_metadata=event_metadata
         )
         
         return await self.event_repo.save(event)

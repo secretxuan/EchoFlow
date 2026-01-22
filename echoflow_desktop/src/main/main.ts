@@ -8,9 +8,10 @@ import Store from 'electron-store'
 import { CaptureService } from './services/capture'
 import { UploadService } from './services/upload'
 import { PrivacyService } from './services/privacy'
+import { StoreSchema } from './services/types'
 
 // 配置存储
-const store = new Store({
+const store = new Store<StoreSchema>({
   defaults: {
     apiBaseUrl: 'http://localhost:8000/api/v1',
     accessToken: '',
@@ -47,8 +48,16 @@ function createWindow() {
   })
 
   // 开发模式加载 vite 服务器，生产模式加载打包文件
-  if (process.env.NODE_ENV === 'development') {
-    mainWindow.loadURL('http://localhost:5173')
+  const isDev = !app.isPackaged
+  
+  if (isDev) {
+    // 开发模式：尝试连接 Vite 开发服务器
+    const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173'
+    mainWindow.loadURL(devUrl).catch(() => {
+      // 如果 Vite 服务器未运行，尝试加载本地文件
+      const localFile = path.join(__dirname, '../renderer/index.html')
+      mainWindow?.loadFile(localFile).catch(console.error)
+    })
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
@@ -198,6 +207,28 @@ function setupIPC() {
       isRecording: store.get('isRecording'),
       privacyMode: store.get('privacyMode'),
       isLoggedIn: !!store.get('accessToken')
+    }
+  })
+
+  // API 登录（通过主进程发起请求，避免 CORS）
+  ipcMain.handle('api-login', async (_, { email, password }) => {
+    const baseUrl = store.get('apiBaseUrl')
+    try {
+      const response = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      })
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ message: '登录失败' })) as { message?: string }
+        throw new Error(errorData.message || '登录失败')
+      }
+      
+      return await response.json()
+    } catch (err) {
+      const error = err as Error
+      throw new Error(error.message || '网络错误')
     }
   })
   

@@ -12,9 +12,10 @@
     "resolveJsonModule": true,
     "declaration": true,
     "declarationMap": true,
-    "sourceMap": true
+    "sourceMap": true,
+    "typeRoots": ["./node_modules/@types", "./src/types"]
   },
-  "include": ["src/main/**/*"],
+  "include": ["src/main/**/*", "src/types/**/*"],
   "exclude": ["node_modules"]
 }
 

@@ -13,7 +13,6 @@ import { Card, GlassCard } from '@/components/Card'
 import { Button } from '@/components/Button'
 import { api } from '@/lib/api'
 import { formatDate } from '@/lib/utils'
-import ReactMarkdown from 'react-markdown'
 
 export default function HomePage() {
   const navigate = useNavigate()

@@ -1,18 +1,18 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
 import { 
   FileText, 
   Share2, 
   Download, 
   Trash2,
-  ChevronLeft,
-  Calendar
+  Calendar,
+  Copy
 } from 'lucide-react'
 import { Card } from '@/components/Card'
 import { Button } from '@/components/Button'
 import { api } from '@/lib/api'
 import { formatDate } from '@/lib/utils'
+import { toast } from '@/stores/toast'
 import ReactMarkdown from 'react-markdown'
 
 export default function ReportPage() {
@@ -65,9 +65,10 @@ export default function ReportPage() {
       const response = await api.post(`/reports/${selectedReport.id}/share`)
       const shareUrl = `${window.location.origin}/reports/shared/${response.data.share_token}`
       navigator.clipboard.writeText(shareUrl)
-      alert('分享链接已复制到剪贴板')
+      toast.success('分享链接已复制到剪贴板')
     } catch (error) {
       console.error('Failed to share report:', error)
+      toast.error('分享失败')
     }
   }
   
@@ -77,10 +78,30 @@ export default function ReportPage() {
       await api.delete(`/reports/${selectedReport.id}`)
       setReports((prev) => prev.filter((r) => r.id !== selectedReport.id))
       setSelectedReport(null)
+      toast.success('日报已删除')
       navigate('/reports')
     } catch (error) {
       console.error('Failed to delete report:', error)
+      toast.error('删除失败')
     }
+  }
+  
+  const handleCopyContent = () => {
+    if (!selectedReport?.content) return
+    navigator.clipboard.writeText(selectedReport.content)
+    toast.success('内容已复制')
+  }
+  
+  const handleDownload = () => {
+    if (!selectedReport?.content) return
+    const blob = new Blob([selectedReport.content], { type: 'text/markdown' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `日报-${formatDate(selectedReport.report_date)}.md`
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.success('下载已开始')
   }
   
   if (loading) {
@@ -154,6 +175,22 @@ export default function ReportPage() {
                 </div>
               </div>
               <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<Copy className="w-4 h-4" />}
+                  onClick={handleCopyContent}
+                >
+                  复制
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<Download className="w-4 h-4" />}
+                  onClick={handleDownload}
+                >
+                  下载
+                </Button>
                 <Button
                   variant="secondary"
                   size="sm"

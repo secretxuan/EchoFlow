@@ -3,8 +3,9 @@
  * 负责将截图和元数据上传到后端服务器
  */
 import axios, { AxiosInstance } from 'axios'
-import * as FormData from 'form-data'
+import FormData from 'form-data'
 import Store from 'electron-store'
+import { StoreSchema } from './types'
 
 interface FrameData {
   imageData: Buffer
@@ -17,10 +18,10 @@ interface FrameData {
 }
 
 export class UploadService {
-  private store: Store
+  private store: Store<StoreSchema>
   private client: AxiosInstance
 
-  constructor(store: Store) {
+  constructor(store: Store<StoreSchema>) {
     this.store = store
     
     // 创建 axios 实例

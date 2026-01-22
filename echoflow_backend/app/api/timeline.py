@@ -72,10 +72,10 @@ async def get_daily_summary(
 
 @router.get("/stats")
 async def get_timeline_stats(
+    user_id: CurrentUserId,
+    db: DBSession,
     start_time: datetime = Query(...),
-    end_time: datetime = Query(...),
-    user_id: str = Depends(CurrentUserId),
-    db: DBSession = Depends()
+    end_time: datetime = Query(...)
 ):
     """
     获取时间范围内的统计数据

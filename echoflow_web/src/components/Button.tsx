@@ -1,5 +1,4 @@
 import { forwardRef } from 'react'
-import { motion } from 'framer-motion'
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -13,10 +12,10 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'primary', size = 'md', loading, icon, children, disabled, ...props }, ref) => {
     const variants = {
-      primary: 'bg-primary hover:bg-primary-hover text-white shadow-glow',
-      secondary: 'bg-surface hover:bg-surface-hover text-text-primary border border-white/10',
+      primary: 'bg-primary hover:bg-primary-hover text-white shadow-glow hover:scale-[1.02] active:scale-[0.98]',
+      secondary: 'bg-surface hover:bg-surface-hover text-text-primary border border-white/10 hover:scale-[1.02] active:scale-[0.98]',
       ghost: 'bg-transparent hover:bg-white/5 text-text-secondary hover:text-text-primary',
-      danger: 'bg-danger/10 hover:bg-danger/20 text-danger',
+      danger: 'bg-danger/10 hover:bg-danger/20 text-danger hover:scale-[1.02] active:scale-[0.98]',
     }
     
     const sizes = {
@@ -26,17 +25,15 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     }
     
     return (
-      <motion.button
+      <button
         ref={ref}
         className={cn(
-          'inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors',
-          'disabled:opacity-50 disabled:cursor-not-allowed',
+          'inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-all duration-150',
+          'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100',
           variants[variant],
           sizes[size],
           className
         )}
-        whileHover={{ scale: 1.02 }}
-        whileTap={{ scale: 0.98 }}
         disabled={disabled || loading}
         {...props}
       >
@@ -46,7 +43,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           icon
         ) : null}
         {children}
-      </motion.button>
+      </button>
     )
   }
 )
@@ -54,4 +51,3 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
 Button.displayName = 'Button'
 
 export { Button }
-

@@ -60,8 +60,8 @@ def upgrade() -> None:
         sa.Column('p_hash', sa.String(64), nullable=True, index=True),
         sa.Column('privacy_level', sa.Integer, nullable=False, server_default='0'),
         sa.Column('activity_type', sa.String(50), nullable=True),
-        sa.Column('embedding', Vector(1536), nullable=True),
-        sa.Column('metadata', postgresql.JSONB, nullable=True),
+        sa.Column('embedding', Vector(768), nullable=True),
+        sa.Column('event_metadata', postgresql.JSONB, nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=False, server_default=sa.text('CURRENT_TIMESTAMP')),
     )
     

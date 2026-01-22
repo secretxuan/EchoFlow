@@ -2,12 +2,13 @@
  * 截图捕获服务
  * 负责定时截图、智能去重、本地 OCR
  */
-import * as screenshot from 'screenshot-desktop'
-import * as sharp from 'sharp'
-import { imageHash } from 'image-hash'
+import screenshot from 'screenshot-desktop'
+import sharp from 'sharp'
+import * as crypto from 'crypto'
 import Store from 'electron-store'
 import { UploadService } from './upload'
 import { PrivacyService } from './privacy'
+import { StoreSchema } from './types'
 
 interface CaptureRecord {
   timestamp: Date
@@ -17,7 +18,7 @@ interface CaptureRecord {
 }
 
 export class CaptureService {
-  private store: Store
+  private store: Store<StoreSchema>
   private uploadService: UploadService
   private privacyService: PrivacyService
   private captureInterval: NodeJS.Timeout | null = null
@@ -27,7 +28,7 @@ export class CaptureService {
   private readonly SIMILARITY_THRESHOLD = 0.95
 
   constructor(
-    store: Store,
+    store: Store<StoreSchema>,
     uploadService: UploadService,
     privacyService: PrivacyService
   ) {
@@ -85,7 +86,7 @@ export class CaptureService {
       }
 
       // 截图
-      const imgBuffer = await screenshot.screenshot({ format: 'png' })
+      const imgBuffer = await screenshot({ format: 'png' }) as Buffer
       
       // 计算 pHash
       const pHash = await this.calculatePHash(imgBuffer)
@@ -149,21 +150,34 @@ export class CaptureService {
   }
 
   /**
-   * 计算图片的感知哈希
+   * 计算图片的感知哈希（简化版 pHash）
+   * 使用 sharp 缩小图片后计算差值哈希
    */
-  private calculatePHash(imgBuffer: Buffer): Promise<string> {
-    return new Promise((resolve, reject) => {
-      imageHash({
-        data: imgBuffer,
-        ext: 'png'
-      }, 16, true, (error: Error | null, data: string) => {
-        if (error) {
-          reject(error)
-        } else {
-          resolve(data)
+  private async calculatePHash(imgBuffer: Buffer): Promise<string> {
+    try {
+      // 转为 8x8 灰度图
+      const { data } = await sharp(imgBuffer)
+        .resize(9, 8, { fit: 'fill' })
+        .grayscale()
+        .raw()
+        .toBuffer({ resolveWithObject: true })
+
+      // 计算差值哈希 (dHash)
+      let hash = ''
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const left = data[y * 9 + x]
+          const right = data[y * 9 + x + 1]
+          hash += left > right ? '1' : '0'
         }
-      })
-    })
+      }
+      
+      // 转为16进制
+      return BigInt('0b' + hash).toString(16).padStart(16, '0')
+    } catch {
+      // 如果失败，使用 MD5 作为备选
+      return crypto.createHash('md5').update(imgBuffer).digest('hex').slice(0, 16)
+    }
   }
 
   /**

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
   ChevronLeft, 
@@ -6,14 +6,22 @@ import {
   Calendar,
   ZoomIn,
   Trash2,
-  MessageSquare
+  MessageSquare,
+  Play,
+  Pause,
+  SkipBack,
+  SkipForward
 } from 'lucide-react'
 import { Card } from '@/components/Card'
 import { Button } from '@/components/Button'
+import { ImageModal } from '@/components/ImageModal'
+import { AskAIModal } from '@/components/AskAIModal'
 import { api } from '@/lib/api'
 import { formatTime, formatDate } from '@/lib/utils'
+import { toast } from '@/stores/toast'
 
 interface Frame {
+  id?: string
   time: string
   img_url: string
   thumbnail_url: string | null
@@ -26,10 +34,33 @@ export default function TimelinePage() {
   const [loading, setLoading] = useState(true)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [selectedDate, setSelectedDate] = useState(new Date())
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [playbackSpeed, setPlaybackSpeed] = useState(1000) // 1秒/帧
+  
+  // 模态框状态
+  const [showImageModal, setShowImageModal] = useState(false)
+  const [showAIModal, setShowAIModal] = useState(false)
   
   useEffect(() => {
     loadFrames()
   }, [selectedDate])
+  
+  // 自动播放
+  useEffect(() => {
+    if (!isPlaying || frames.length === 0) return
+    
+    const interval = setInterval(() => {
+      setCurrentIndex((prev) => {
+        if (prev >= frames.length - 1) {
+          setIsPlaying(false)
+          return prev
+        }
+        return prev + 1
+      })
+    }, playbackSpeed)
+    
+    return () => clearInterval(interval)
+  }, [isPlaying, frames.length, playbackSpeed])
   
   const loadFrames = async () => {
     setLoading(true)
@@ -50,6 +81,7 @@ export default function TimelinePage() {
       setCurrentIndex(0)
     } catch (error) {
       console.error('Failed to load frames:', error)
+      toast.error('加载时间轴失败')
     } finally {
       setLoading(false)
     }
@@ -63,9 +95,41 @@ export default function TimelinePage() {
     setCurrentIndex((prev) => Math.min(frames.length - 1, prev + 1))
   }
   
+  const handleSkipBack = () => {
+    setCurrentIndex((prev) => Math.max(0, prev - 10))
+  }
+  
+  const handleSkipForward = () => {
+    setCurrentIndex((prev) => Math.min(frames.length - 1, prev + 10))
+  }
+  
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowLeft') handlePrev()
     if (e.key === 'ArrowRight') handleNext()
+    if (e.key === ' ') {
+      e.preventDefault()
+      setIsPlaying(!isPlaying)
+    }
+  }
+  
+  const handleDeleteFrame = async () => {
+    if (!currentFrame?.id) {
+      toast.error('无法删除此帧')
+      return
+    }
+    
+    if (!confirm('确定要删除这一帧吗？此操作不可撤销。')) return
+    
+    try {
+      await api.delete(`/timeline/frames/${currentFrame.id}`)
+      toast.success('已删除')
+      setFrames((prev) => prev.filter((_, i) => i !== currentIndex))
+      if (currentIndex >= frames.length - 1) {
+        setCurrentIndex(Math.max(0, currentIndex - 1))
+      }
+    } catch (error) {
+      toast.error('删除失败')
+    }
   }
   
   const currentFrame = frames[currentIndex]
@@ -97,7 +161,8 @@ export default function TimelinePage() {
         </div>
       ) : frames.length === 0 ? (
         <Card className="text-center py-16">
-          <p className="text-text-secondary">该日期没有记录</p>
+          <p className="text-text-secondary mb-4">该日期没有记录</p>
+          <p className="text-text-muted text-sm">请确保桌面客户端正在运行</p>
         </Card>
       ) : (
         <>
@@ -109,7 +174,8 @@ export default function TimelinePage() {
                   key={currentIndex}
                   src={currentFrame?.img_url || currentFrame?.thumbnail_url || ''}
                   alt="Screenshot"
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-contain cursor-pointer"
+                  onClick={() => setShowImageModal(true)}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -145,11 +211,30 @@ export default function TimelinePage() {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    <Button size="sm" variant="ghost" icon={<ZoomIn className="w-4 h-4" />}>
+                    <Button 
+                      size="sm" 
+                      variant="ghost" 
+                      icon={<ZoomIn className="w-4 h-4" />}
+                      onClick={() => setShowImageModal(true)}
+                    >
                       放大
                     </Button>
-                    <Button size="sm" variant="ghost" icon={<MessageSquare className="w-4 h-4" />}>
+                    <Button 
+                      size="sm" 
+                      variant="ghost" 
+                      icon={<MessageSquare className="w-4 h-4" />}
+                      onClick={() => setShowAIModal(true)}
+                    >
                       询问 AI
+                    </Button>
+                    <Button 
+                      size="sm" 
+                      variant="ghost" 
+                      icon={<Trash2 className="w-4 h-4" />}
+                      onClick={handleDeleteFrame}
+                      className="hover:text-danger"
+                    >
+                      删除
                     </Button>
                   </div>
                 </div>
@@ -157,16 +242,58 @@ export default function TimelinePage() {
             </div>
           </Card>
           
-          {/* 时间轴条 */}
+          {/* 播放控制 */}
           <Card className="p-4">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="text-sm text-text-secondary">
-                {currentIndex + 1} / {frames.length}
-              </span>
-              <span className="text-sm text-text-secondary">|</span>
-              <span className="text-sm text-text-secondary">
-                使用 ← → 键导航
-              </span>
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-text-secondary">
+                  {currentIndex + 1} / {frames.length}
+                </span>
+                <span className="text-sm text-text-muted">|</span>
+                <span className="text-sm text-text-muted">
+                  空格: 播放/暂停 | ← →: 前后帧
+                </span>
+              </div>
+              
+              {/* 播放控制按钮 */}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleSkipBack}
+                  className="p-2 rounded-lg hover:bg-white/5 text-text-secondary hover:text-text-primary transition-colors"
+                  title="后退10帧"
+                >
+                  <SkipBack className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setIsPlaying(!isPlaying)}
+                  className="p-3 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
+                >
+                  {isPlaying ? (
+                    <Pause className="w-5 h-5" />
+                  ) : (
+                    <Play className="w-5 h-5" />
+                  )}
+                </button>
+                <button
+                  onClick={handleSkipForward}
+                  className="p-2 rounded-lg hover:bg-white/5 text-text-secondary hover:text-text-primary transition-colors"
+                  title="前进10帧"
+                >
+                  <SkipForward className="w-5 h-5" />
+                </button>
+                
+                {/* 播放速度 */}
+                <select
+                  value={playbackSpeed}
+                  onChange={(e) => setPlaybackSpeed(parseInt(e.target.value))}
+                  className="ml-4 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-text-primary text-sm"
+                >
+                  <option value={2000}>0.5x</option>
+                  <option value={1000}>1x</option>
+                  <option value={500}>2x</option>
+                  <option value={250}>4x</option>
+                </select>
+              </div>
             </div>
             
             {/* 缩略图条 */}
@@ -208,7 +335,23 @@ export default function TimelinePage() {
           </Card>
         </>
       )}
+      
+      {/* 图片放大预览 */}
+      <ImageModal
+        isOpen={showImageModal}
+        imageUrl={currentFrame?.img_url || ''}
+        alt={currentFrame?.context || 'Screenshot'}
+        onClose={() => setShowImageModal(false)}
+      />
+      
+      {/* AI 询问对话框 */}
+      <AskAIModal
+        isOpen={showAIModal}
+        onClose={() => setShowAIModal(false)}
+        imageUrl={currentFrame?.thumbnail_url || currentFrame?.img_url}
+        context={currentFrame?.context || undefined}
+        timestamp={currentFrame?.time}
+      />
     </div>
   )
 }
-

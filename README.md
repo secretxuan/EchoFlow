@@ -53,10 +53,14 @@ cp env.example .env
 # LLM_API_KEY=your-api-key
 
 # 启动所有服务
-docker-compose up -d
+# 注意：新版本 Docker Desktop 使用 'docker compose'（无连字符）
+# 如果 'docker compose' 不可用，请使用 'docker-compose'
+docker compose up -d
+# 或: docker-compose up -d
 
 # 查看日志
-docker-compose logs -f web
+docker compose logs -f web
+# 或: docker-compose logs -f web
 ```
 
 后端服务将在以下端口运行:

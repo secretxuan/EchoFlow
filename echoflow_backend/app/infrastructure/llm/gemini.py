@@ -1,10 +1,10 @@
 """
 Google Gemini LLM 提供商实现
+支持 Google 官方 API 和 OpenAI 兼容的代理服务
 """
 from typing import List, Optional, AsyncIterator
-
-import google.generativeai as genai
-from google.generativeai.types import HarmCategory, HarmBlockThreshold
+import httpx
+import json
 
 from app.interfaces.llm import LLMMessage, LLMResponse, EmbeddingResponse
 from app.infrastructure.llm.base import BaseLLMProvider
@@ -12,7 +12,12 @@ from app.core.exceptions import LLMProviderException
 
 
 class GeminiProvider(BaseLLMProvider):
-    """Gemini LLM 提供商"""
+    """
+    Gemini LLM 提供商
+    支持两种模式：
+    1. 原生 Google Generative AI SDK（无 base_url）
+    2. OpenAI 兼容的代理服务（有 base_url，如 fit-ai.woa.com）
+    """
     
     def __init__(
         self,
@@ -24,16 +29,39 @@ class GeminiProvider(BaseLLMProvider):
     ):
         super().__init__(api_key, model, base_url, temperature, max_tokens)
         
-        # 配置 Gemini
-        genai.configure(api_key=api_key)
+        # 是否使用代理模式（OpenAI 兼容 API）
+        self.use_proxy = bool(base_url)
         
-        # 安全设置 - 放宽限制
-        self.safety_settings = {
-            HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
-            HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
-            HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
-            HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
-        }
+        if not self.use_proxy:
+            # 原生 Google SDK 模式
+            try:
+                import google.generativeai as genai
+                from google.generativeai.types import HarmCategory, HarmBlockThreshold
+                
+                genai.configure(api_key=api_key)
+                self._genai = genai
+                
+                # 安全设置 - 放宽限制
+                self.safety_settings = {
+                    HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
+                    HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
+                    HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
+                    HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
+                }
+            except ImportError:
+                # 如果没有安装 SDK，强制使用代理模式
+                self.use_proxy = True
+        
+        if self.use_proxy:
+            # 代理模式 - 使用 httpx 客户端
+            self._client = httpx.AsyncClient(
+                base_url=base_url.rstrip('/') if base_url else "https://api.openai.com",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json"
+                },
+                timeout=60.0
+            )
     
     @property
     def provider_name(self) -> str:
@@ -41,14 +69,18 @@ class GeminiProvider(BaseLLMProvider):
     
     @property
     def default_model(self) -> str:
-        return "gemini-2.0-flash"
+        return "gemini-2.0-flash" if not self.use_proxy else "gemini-3-flash"
     
     @property
     def default_embedding_model(self) -> str:
         return "text-embedding-004"
     
-    def _convert_messages(self, messages: List[LLMMessage]) -> tuple[Optional[str], list]:
-        """转换消息格式为 Gemini 格式"""
+    def _convert_messages_for_proxy(self, messages: List[LLMMessage]) -> List[dict]:
+        """转换消息格式为 OpenAI 格式（代理模式）"""
+        return [{"role": msg.role, "content": msg.content} for msg in messages]
+    
+    def _convert_messages_for_native(self, messages: List[LLMMessage]) -> tuple[Optional[str], list]:
+        """转换消息格式为 Gemini 原生格式"""
         system_instruction = None
         contents = []
         
@@ -70,30 +102,73 @@ class GeminiProvider(BaseLLMProvider):
         max_tokens: int = 4096,
         **kwargs
     ) -> LLMResponse:
+        model_name = self.get_model(model)
+        
+        if self.use_proxy:
+            return await self._generate_text_proxy(messages, model_name, temperature, max_tokens)
+        else:
+            return await self._generate_text_native(messages, model_name, temperature, max_tokens)
+    
+    async def _generate_text_proxy(
+        self,
+        messages: List[LLMMessage],
+        model: str,
+        temperature: float,
+        max_tokens: int
+    ) -> LLMResponse:
+        """使用代理服务生成文本（OpenAI 兼容 API）"""
         try:
-            model_name = self.get_model(model)
-            system_instruction, contents = self._convert_messages(messages)
+            payload = {
+                "model": model,
+                "messages": self._convert_messages_for_proxy(messages),
+                "temperature": temperature,
+                "max_tokens": max_tokens
+            }
             
-            # 创建模型实例
-            gen_model = genai.GenerativeModel(
-                model_name=model_name,
+            response = await self._client.post("/v1/chat/completions", json=payload)
+            response.raise_for_status()
+            
+            data = response.json()
+            
+            return LLMResponse(
+                content=data["choices"][0]["message"]["content"],
+                model=data.get("model", model),
+                usage=data.get("usage"),
+                finish_reason=data["choices"][0].get("finish_reason")
+            )
+            
+        except httpx.HTTPStatusError as e:
+            raise LLMProviderException(provider="gemini", message=f"HTTP {e.response.status_code}: {e.response.text}")
+        except Exception as e:
+            raise LLMProviderException(provider="gemini", message=str(e))
+    
+    async def _generate_text_native(
+        self,
+        messages: List[LLMMessage],
+        model: str,
+        temperature: float,
+        max_tokens: int
+    ) -> LLMResponse:
+        """使用原生 Google SDK 生成文本"""
+        try:
+            system_instruction, contents = self._convert_messages_for_native(messages)
+            
+            gen_model = self._genai.GenerativeModel(
+                model_name=model,
                 system_instruction=system_instruction,
                 safety_settings=self.safety_settings
             )
             
-            # 生成配置
-            generation_config = genai.types.GenerationConfig(
+            generation_config = self._genai.types.GenerationConfig(
                 temperature=temperature,
                 max_output_tokens=max_tokens,
             )
             
-            # 生成响应
             response = await gen_model.generate_content_async(
                 contents,
                 generation_config=generation_config
             )
             
-            # 提取使用统计
             usage = None
             if hasattr(response, 'usage_metadata') and response.usage_metadata:
                 usage = {
@@ -104,7 +179,7 @@ class GeminiProvider(BaseLLMProvider):
             
             return LLMResponse(
                 content=response.text,
-                model=model_name,
+                model=model,
                 usage=usage,
                 finish_reason=response.candidates[0].finish_reason.name if response.candidates else None
             )
@@ -120,17 +195,71 @@ class GeminiProvider(BaseLLMProvider):
         max_tokens: int = 4096,
         **kwargs
     ) -> AsyncIterator[str]:
+        model_name = self.get_model(model)
+        
+        if self.use_proxy:
+            async for chunk in self._generate_text_stream_proxy(messages, model_name, temperature, max_tokens):
+                yield chunk
+        else:
+            async for chunk in self._generate_text_stream_native(messages, model_name, temperature, max_tokens):
+                yield chunk
+    
+    async def _generate_text_stream_proxy(
+        self,
+        messages: List[LLMMessage],
+        model: str,
+        temperature: float,
+        max_tokens: int
+    ) -> AsyncIterator[str]:
+        """使用代理服务流式生成文本"""
         try:
-            model_name = self.get_model(model)
-            system_instruction, contents = self._convert_messages(messages)
+            payload = {
+                "model": model,
+                "messages": self._convert_messages_for_proxy(messages),
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "stream": True
+            }
             
-            gen_model = genai.GenerativeModel(
-                model_name=model_name,
+            async with self._client.stream("POST", "/v1/chat/completions", json=payload) as response:
+                response.raise_for_status()
+                
+                async for line in response.aiter_lines():
+                    if line.startswith("data: "):
+                        data_str = line[6:]
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            data = json.loads(data_str)
+                            if "choices" in data and len(data["choices"]) > 0:
+                                delta = data["choices"][0].get("delta", {})
+                                content = delta.get("content", "")
+                                if content:
+                                    yield content
+                        except json.JSONDecodeError:
+                            continue
+                            
+        except Exception as e:
+            raise LLMProviderException(provider="gemini", message=str(e))
+    
+    async def _generate_text_stream_native(
+        self,
+        messages: List[LLMMessage],
+        model: str,
+        temperature: float,
+        max_tokens: int
+    ) -> AsyncIterator[str]:
+        """使用原生 SDK 流式生成文本"""
+        try:
+            system_instruction, contents = self._convert_messages_for_native(messages)
+            
+            gen_model = self._genai.GenerativeModel(
+                model_name=model,
                 system_instruction=system_instruction,
                 safety_settings=self.safety_settings
             )
             
-            generation_config = genai.types.GenerationConfig(
+            generation_config = self._genai.types.GenerationConfig(
                 temperature=temperature,
                 max_output_tokens=max_tokens,
             )
@@ -153,18 +282,49 @@ class GeminiProvider(BaseLLMProvider):
         text: str,
         model: Optional[str] = None
     ) -> EmbeddingResponse:
+        model_name = self.get_embedding_model(model)
+        
+        if self.use_proxy:
+            return await self._generate_embedding_proxy(text, model_name)
+        else:
+            return await self._generate_embedding_native(text, model_name)
+    
+    async def _generate_embedding_proxy(self, text: str, model: str) -> EmbeddingResponse:
+        """使用代理服务生成 embedding"""
         try:
-            model_name = self.get_embedding_model(model)
+            payload = {
+                "model": model,
+                "input": text
+            }
             
-            result = genai.embed_content(
-                model=f"models/{model_name}",
+            response = await self._client.post("/v1/embeddings", json=payload)
+            response.raise_for_status()
+            
+            data = response.json()
+            
+            return EmbeddingResponse(
+                embedding=data["data"][0]["embedding"],
+                model=data.get("model", model),
+                usage=data.get("usage")
+            )
+            
+        except httpx.HTTPStatusError as e:
+            raise LLMProviderException(provider="gemini", message=f"HTTP {e.response.status_code}: {e.response.text}")
+        except Exception as e:
+            raise LLMProviderException(provider="gemini", message=str(e))
+    
+    async def _generate_embedding_native(self, text: str, model: str) -> EmbeddingResponse:
+        """使用原生 SDK 生成 embedding"""
+        try:
+            result = self._genai.embed_content(
+                model=f"models/{model}",
                 content=text,
                 task_type="retrieval_document"
             )
             
             return EmbeddingResponse(
                 embedding=result['embedding'],
-                model=model_name
+                model=model
             )
             
         except Exception as e:
@@ -175,33 +335,28 @@ class GeminiProvider(BaseLLMProvider):
         texts: List[str],
         model: Optional[str] = None
     ) -> List[EmbeddingResponse]:
-        try:
-            model_name = self.get_embedding_model(model)
-            
-            results = []
-            # Gemini 批量处理
-            for text in texts:
-                result = genai.embed_content(
-                    model=f"models/{model_name}",
-                    content=text,
-                    task_type="retrieval_document"
-                )
-                results.append(EmbeddingResponse(
-                    embedding=result['embedding'],
-                    model=model_name
-                ))
-            
-            return results
-            
-        except Exception as e:
-            raise LLMProviderException(provider="gemini", message=str(e))
+        """批量生成 embedding"""
+        model_name = self.get_embedding_model(model)
+        
+        results = []
+        for text in texts:
+            result = await self.generate_embedding(text, model_name)
+            results.append(result)
+        
+        return results
     
     async def health_check(self) -> bool:
         try:
-            # 简单测试
-            model = genai.GenerativeModel(self.default_model)
-            response = await model.generate_content_async("Hello")
-            return bool(response.text)
+            messages = [LLMMessage(role="user", content="Hello")]
+            response = await self.generate_text(messages, max_tokens=10)
+            return bool(response.content)
         except Exception:
             return False
+    
+    async def __aenter__(self):
+        return self
+    
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        if self.use_proxy and hasattr(self, '_client'):
+            await self._client.aclose()
 

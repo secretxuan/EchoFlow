@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { 
-  Search as SearchIcon, 
   Send, 
   Sparkles, 
   Clock,
@@ -9,7 +8,6 @@ import {
 } from 'lucide-react'
 import { Card } from '@/components/Card'
 import { Button } from '@/components/Button'
-import { Input } from '@/components/Input'
 import { api } from '@/lib/api'
 import { formatDateTime } from '@/lib/utils'
 

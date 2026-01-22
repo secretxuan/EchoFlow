@@ -112,11 +112,11 @@ class Event(Base):
     # 活动分类 (AI 推断)
     activity_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # coding, meeting, browsing, etc.
     
-    # 向量嵌入 (1536 维，OpenAI/Gemini embedding)
-    embedding: Mapped[Optional[List[float]]] = mapped_column(Vector(1536), nullable=True)
+    # 向量嵌入 (768 维，Gemini text-embedding-004；如用 OpenAI 则为 1536)
+    embedding: Mapped[Optional[List[float]]] = mapped_column(Vector(768), nullable=True)
     
     # 元数据
-    metadata: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    event_metadata: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     
     # 时间戳
     created_at: Mapped[datetime] = mapped_column(

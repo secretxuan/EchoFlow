@@ -5,6 +5,7 @@
 import { exec } from 'child_process'
 import { promisify } from 'util'
 import Store from 'electron-store'
+import { StoreSchema } from './types'
 
 const execAsync = promisify(exec)
 
@@ -15,9 +16,9 @@ interface WindowInfo {
 }
 
 export class PrivacyService {
-  private store: Store
+  private store: Store<StoreSchema>
 
-  constructor(store: Store) {
+  constructor(store: Store<StoreSchema>) {
     this.store = store
   }
 

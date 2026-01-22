@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { Outlet, NavLink, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 import { 
   Home, 
   Clock, 
@@ -7,9 +8,14 @@ import {
   FileText, 
   Settings, 
   LogOut,
-  Sparkles
+  Sparkles,
+  User,
+  ChevronDown,
+  Download,
+  Monitor
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth'
+import { toast } from '@/stores/toast'
 import { cn } from '@/lib/utils'
 
 const navItems = [
@@ -23,9 +29,11 @@ const navItems = [
 export default function Layout() {
   const { user, logout } = useAuthStore()
   const navigate = useNavigate()
+  const [showUserMenu, setShowUserMenu] = useState(false)
   
   const handleLogout = () => {
     logout()
+    toast.success('已退出登录')
     navigate('/login')
   }
   
@@ -62,33 +70,90 @@ export default function Layout() {
               </NavLink>
             ))}
           </nav>
+          
+          {/* 下载客户端提示 */}
+          <div className="mt-8 p-4 rounded-xl bg-gradient-to-br from-primary/10 to-purple-600/10 border border-primary/20">
+            <div className="flex items-center gap-2 text-primary mb-2">
+              <Monitor className="w-4 h-4" />
+              <span className="text-sm font-medium">桌面客户端</span>
+            </div>
+            <p className="text-xs text-text-secondary mb-3">
+              下载桌面客户端开始录制屏幕
+            </p>
+            <button
+              onClick={() => toast.info('桌面客户端下载即将推出')}
+              className="w-full px-3 py-2 rounded-lg bg-primary/20 hover:bg-primary/30 text-primary text-sm transition-colors flex items-center justify-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              下载客户端
+            </button>
+          </div>
         </div>
         
         {/* 底部用户信息 */}
         <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-white/5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center">
-                <span className="text-sm text-primary">
-                  {user?.nickname?.[0] || user?.email?.[0] || 'U'}
-                </span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-text-primary truncate">
-                  {user?.nickname || user?.email}
-                </p>
-                <p className="text-xs text-text-secondary capitalize">
-                  {user?.subscription_tier}
-                </p>
-              </div>
-            </div>
+          <div className="relative">
             <button
-              onClick={handleLogout}
-              className="p-2 text-text-secondary hover:text-danger transition-colors"
-              title="退出登录"
+              onClick={() => setShowUserMenu(!showUserMenu)}
+              className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-white/5 transition-colors"
             >
-              <LogOut className="w-4 h-4" />
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center">
+                  <span className="text-sm font-medium text-white">
+                    {user?.nickname?.[0] || user?.email?.[0]?.toUpperCase() || 'U'}
+                  </span>
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-medium text-text-primary truncate max-w-[120px]">
+                    {user?.nickname || user?.email?.split('@')[0]}
+                  </p>
+                  <p className="text-xs text-text-secondary capitalize">
+                    {user?.subscription_tier || 'Free'}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown className={cn(
+                "w-4 h-4 text-text-secondary transition-transform",
+                showUserMenu && "rotate-180"
+              )} />
             </button>
+            
+            {/* 用户菜单 */}
+            <AnimatePresence>
+              {showUserMenu && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 10 }}
+                  className="absolute bottom-full left-0 right-0 mb-2 p-2 rounded-xl bg-surface border border-white/10 shadow-xl"
+                >
+                  <div className="px-3 py-2 border-b border-white/5 mb-2">
+                    <p className="text-xs text-text-secondary">登录账户</p>
+                    <p className="text-sm text-text-primary truncate">{user?.email}</p>
+                  </div>
+                  
+                  <NavLink
+                    to="/settings"
+                    onClick={() => setShowUserMenu(false)}
+                    className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/5 text-text-secondary hover:text-text-primary transition-colors"
+                  >
+                    <User className="w-4 h-4" />
+                    <span className="text-sm">个人设置</span>
+                  </NavLink>
+                  
+                  <button
+                    onClick={() => {
+                      setShowUserMenu(false)
+                      handleLogout()
+                    }}
+                    className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-danger/10 text-text-secondary hover:text-danger transition-colors"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span className="text-sm">退出登录</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </aside>
@@ -107,4 +172,3 @@ export default function Layout() {
     </div>
   )
 }
-

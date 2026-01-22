@@ -112,7 +112,7 @@ class EventCreate(BaseModel):
     window_title: Optional[str] = None
     ocr_text: Optional[str] = None
     is_sensitive: bool = False
-    metadata: Optional[dict] = None
+    event_metadata: Optional[dict] = None
 
 
 class EventResponse(BaseModel):

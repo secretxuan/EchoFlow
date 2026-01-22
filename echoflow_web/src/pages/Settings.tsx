@@ -3,20 +3,24 @@ import { motion } from 'framer-motion'
 import { 
   Settings as SettingsIcon, 
   Shield, 
-  Brain, 
-  Clock,
   Save,
   Plus,
-  X
+  X,
+  Key,
+  Trash2,
+  LogOut
 } from 'lucide-react'
 import { Card } from '@/components/Card'
 import { Button } from '@/components/Button'
 import { Input } from '@/components/Input'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
+import { toast } from '@/stores/toast'
+import { useNavigate } from 'react-router-dom'
 
 export default function SettingsPage() {
-  const { user, setUser } = useAuthStore()
+  const { user, setUser, logout } = useAuthStore()
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   
@@ -39,14 +43,15 @@ export default function SettingsPage() {
     setLoading(true)
     try {
       const response = await api.get('/users/me/settings')
-      setReportHour(response.data.report_time_hour)
-      setTimezone(response.data.timezone)
+      setReportHour(response.data.report_time_hour || 20)
+      setTimezone(response.data.timezone || 'Asia/Shanghai')
       if (response.data.privacy) {
         setAppBlacklist(response.data.privacy.app_blacklist || [])
         setDomainBlacklist(response.data.privacy.domain_blacklist || [])
       }
     } catch (error) {
       console.error('Failed to load settings:', error)
+      toast.error('加载设置失败')
     } finally {
       setLoading(false)
     }
@@ -61,10 +66,10 @@ export default function SettingsPage() {
         report_time_hour: reportHour
       })
       setUser(response.data)
-      alert('设置已保存')
+      toast.success('设置已保存')
     } catch (error) {
       console.error('Failed to save settings:', error)
-      alert('保存失败')
+      toast.error('保存失败')
     } finally {
       setSaving(false)
     }
@@ -78,10 +83,10 @@ export default function SettingsPage() {
         domain_blacklist: domainBlacklist,
         auto_blur_sensitive: true
       })
-      alert('隐私设置已保存')
+      toast.success('隐私设置已保存')
     } catch (error) {
       console.error('Failed to save privacy settings:', error)
-      alert('保存失败')
+      toast.error('保存失败')
     } finally {
       setSaving(false)
     }
@@ -102,6 +107,25 @@ export default function SettingsPage() {
       setAppBlacklist((prev) => prev.filter((i) => i !== item))
     } else {
       setDomainBlacklist((prev) => prev.filter((i) => i !== item))
+    }
+  }
+  
+  const handleLogout = () => {
+    logout()
+    toast.success('已退出登录')
+    navigate('/login')
+  }
+  
+  const handleDeleteAccount = async () => {
+    if (!confirm('确定要删除账户吗？此操作不可撤销，所有数据将被永久删除。')) return
+    
+    try {
+      await api.delete('/users/me')
+      logout()
+      toast.success('账户已删除')
+      navigate('/login')
+    } catch (error) {
+      toast.error('删除账户失败')
     }
   }
   
@@ -282,6 +306,52 @@ export default function SettingsPage() {
             >
               保存隐私设置
             </Button>
+          </div>
+        </Card>
+      </motion.div>
+      
+      {/* 账户操作 */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.3 }}
+      >
+        <Card>
+          <div className="flex items-center gap-3 mb-6">
+            <div className="p-2 rounded-xl bg-warning/20">
+              <Key className="w-5 h-5 text-warning" />
+            </div>
+            <h2 className="text-lg font-semibold text-text-primary">账户操作</h2>
+          </div>
+          
+          <div className="space-y-4">
+            <div className="flex items-center justify-between p-4 rounded-xl bg-white/5">
+              <div>
+                <p className="font-medium text-text-primary">退出登录</p>
+                <p className="text-sm text-text-secondary">退出当前账户</p>
+              </div>
+              <Button
+                variant="secondary"
+                icon={<LogOut className="w-4 h-4" />}
+                onClick={handleLogout}
+              >
+                退出
+              </Button>
+            </div>
+            
+            <div className="flex items-center justify-between p-4 rounded-xl bg-danger/5 border border-danger/20">
+              <div>
+                <p className="font-medium text-danger">删除账户</p>
+                <p className="text-sm text-text-secondary">永久删除账户和所有数据</p>
+              </div>
+              <Button
+                variant="danger"
+                icon={<Trash2 className="w-4 h-4" />}
+                onClick={handleDeleteAccount}
+              >
+                删除
+              </Button>
+            </div>
           </div>
         </Card>
       </motion.div>

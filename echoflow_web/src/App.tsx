@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useAuthStore } from '@/stores/auth'
 import Layout from '@/components/Layout'
+import { ToastContainer } from '@/components/Toast'
 import LoginPage from '@/pages/Login'
 import HomePage from '@/pages/Home'
 import TimelinePage from '@/pages/Timeline'
@@ -43,6 +44,9 @@ function App() {
         
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      
+      {/* 全局 Toast 通知 */}
+      <ToastContainer />
     </BrowserRouter>
   )
 }
