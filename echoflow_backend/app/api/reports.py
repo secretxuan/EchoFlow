@@ -37,10 +37,10 @@ def get_report_generator(db: DBSession) -> DailyReportGenerator:
 
 @router.get("", response_model=ReportListResponse)
 async def list_reports(
+    user_id: CurrentUserId,
+    report_service: ReportService = Depends(get_report_service),
     limit: int = Query(30, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    user_id: str = Depends(CurrentUserId),
-    report_service: ReportService = Depends(get_report_service)
+    offset: int = Query(0, ge=0)
 ):
     """获取日报列表"""
     result = await report_service.list_reports(
@@ -57,7 +57,7 @@ async def list_reports(
 
 @router.get("/today")
 async def get_today_report(
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     report_service: ReportService = Depends(get_report_service)
 ):
     """获取今日日报"""
@@ -77,9 +77,9 @@ async def get_today_report(
 
 @router.get("/by-date")
 async def get_report_by_date(
-    date: datetime = Query(...),
-    user_id: str = Depends(CurrentUserId),
-    report_service: ReportService = Depends(get_report_service)
+    user_id: CurrentUserId,
+    report_service: ReportService = Depends(get_report_service),
+    date: datetime = Query(...)
 ):
     """根据日期获取日报"""
     report = await report_service.get_report_by_date(
@@ -109,7 +109,7 @@ async def get_shared_report(
 @router.get("/{report_id}", response_model=ReportResponse)
 async def get_report(
     report_id: UUID,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     report_service: ReportService = Depends(get_report_service)
 ):
     """获取日报详情"""
@@ -121,7 +121,7 @@ async def get_report(
 async def update_report(
     report_id: UUID,
     data: ReportUpdate,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     report_service: ReportService = Depends(get_report_service)
 ):
     """更新日报"""
@@ -136,7 +136,7 @@ async def update_report(
 @router.post("/generate", response_model=ReportResponse)
 async def generate_report(
     data: ReportGenerateRequest,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     generator: DailyReportGenerator = Depends(get_report_generator)
 ):
     """
@@ -158,7 +158,7 @@ async def generate_report(
 @router.post("/generate/async")
 async def generate_report_async(
     data: ReportGenerateRequest,
-    user_id: str = Depends(CurrentUserId)
+    user_id: CurrentUserId
 ):
     """异步生成日报（后台任务）"""
     date = data.date or datetime.utcnow()
@@ -179,7 +179,7 @@ async def generate_report_async(
 @router.post("/{report_id}/share")
 async def share_report(
     report_id: UUID,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     report_service: ReportService = Depends(get_report_service)
 ):
     """分享日报，返回分享链接"""
@@ -193,7 +193,7 @@ async def share_report(
 @router.post("/{report_id}/unshare", response_model=BaseResponse)
 async def unshare_report(
     report_id: UUID,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     report_service: ReportService = Depends(get_report_service)
 ):
     """取消分享"""
@@ -204,7 +204,7 @@ async def unshare_report(
 @router.delete("/{report_id}", response_model=BaseResponse)
 async def delete_report(
     report_id: UUID,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     report_service: ReportService = Depends(get_report_service)
 ):
     """删除日报"""

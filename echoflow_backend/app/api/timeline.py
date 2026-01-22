@@ -22,14 +22,14 @@ def get_timeline_service(db: DBSession) -> TimelineService:
 
 @router.get("/frames", response_model=TimelineResponse)
 async def get_frames(
+    user_id: CurrentUserId,
+    timeline_service: TimelineService = Depends(get_timeline_service),
     start_time: datetime = Query(..., description="开始时间"),
     end_time: datetime = Query(..., description="结束时间"),
     app_filter: Optional[str] = Query(None, description="应用名过滤"),
     activity_type: Optional[str] = Query(None, description="活动类型过滤"),
     limit: int = Query(100, ge=1, le=500),
-    offset: int = Query(0, ge=0),
-    user_id: str = Depends(CurrentUserId),
-    timeline_service: TimelineService = Depends(get_timeline_service)
+    offset: int = Query(0, ge=0)
 ):
     """
     获取时间范围内的帧列表
@@ -53,9 +53,9 @@ async def get_frames(
 
 @router.get("/summary")
 async def get_daily_summary(
-    date: Optional[datetime] = Query(None, description="日期，默认今天"),
-    user_id: str = Depends(CurrentUserId),
-    timeline_service: TimelineService = Depends(get_timeline_service)
+    user_id: CurrentUserId,
+    timeline_service: TimelineService = Depends(get_timeline_service),
+    date: Optional[datetime] = Query(None, description="日期，默认今天")
 ):
     """
     获取某天的活动摘要

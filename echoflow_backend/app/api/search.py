@@ -28,7 +28,7 @@ def get_search_service(db: DBSession) -> SearchService:
 @router.post("", response_model=SearchResponse)
 async def semantic_search(
     data: SearchQuery,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     search_service: SearchService = Depends(get_search_service)
 ):
     """
@@ -52,12 +52,12 @@ async def semantic_search(
 
 @router.get("")
 async def quick_search(
+    user_id: CurrentUserId,
+    search_service: SearchService = Depends(get_search_service),
     q: str = Query(..., min_length=1, max_length=500, description="搜索关键词"),
     start_time: Optional[datetime] = Query(None),
     end_time: Optional[datetime] = Query(None),
-    top_k: int = Query(10, ge=1, le=50),
-    user_id: str = Depends(CurrentUserId),
-    search_service: SearchService = Depends(get_search_service)
+    top_k: int = Query(10, ge=1, le=50)
 ):
     """快速搜索（GET 方法，方便调用）"""
     result = await search_service.semantic_search(
@@ -78,7 +78,7 @@ async def quick_search(
 @router.post("/ask", response_model=AskResponse)
 async def ask_question(
     data: AskQuestion,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     search_service: SearchService = Depends(get_search_service)
 ):
     """

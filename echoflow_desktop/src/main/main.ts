@@ -271,22 +271,35 @@ function setupIPC() {
 
   // API 登录（通过主进程发起请求，避免 CORS）
   ipcMain.handle('api-login', async (_, { email, password }) => {
-    const baseUrl = store.get('apiBaseUrl')
+    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const loginUrl = `${baseUrl}/auth/login`
+    
+    console.log('[API] Login attempt to:', loginUrl)
+    
     try {
-      const response = await fetch(`${baseUrl}/auth/login`, {
+      const response = await fetch(loginUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })
       })
       
+      console.log('[API] Response status:', response.status)
+      
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({ message: '登录失败' })) as { message?: string }
-        throw new Error(errorData.message || '登录失败')
+        throw new Error(errorData.message || `登录失败 (${response.status})`)
       }
       
-      return await response.json()
+      const data = await response.json()
+      console.log('[API] Login successful')
+      return data
     } catch (err) {
       const error = err as Error
+      console.error('[API] Login error:', error.message)
+      // 更友好的错误信息
+      if (error.message.includes('fetch failed') || error.message.includes('ECONNREFUSED')) {
+        throw new Error(`无法连接服务器 (${baseUrl})，请检查：\n1. Docker 服务是否运行\n2. API 地址是否正确`)
+      }
       throw new Error(error.message || '网络错误')
     }
   })
@@ -299,6 +312,14 @@ function setupIPC() {
       appBlacklist: store.get('appBlacklist'),
       domainBlacklist: store.get('domainBlacklist')
     }
+  })
+  
+  // 重置 API 地址为默认值
+  ipcMain.handle('reset-api-url', () => {
+    const defaultUrl = 'http://localhost/api/v1'
+    store.set('apiBaseUrl', defaultUrl)
+    console.log('[Settings] Reset API URL to:', defaultUrl)
+    return defaultUrl
   })
   
   // 保存设置

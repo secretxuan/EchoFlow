@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 设置
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings: any) => ipcRenderer.invoke('save-settings', settings),
+  resetApiUrl: () => ipcRenderer.invoke('reset-api-url'),
   
   // 认证 - API 登录（通过主进程）
   apiLogin: (credentials: { email: string; password: string }) =>
@@ -42,6 +43,7 @@ declare global {
       }>
       getSettings: () => Promise<any>
       saveSettings: (settings: any) => Promise<boolean>
+      resetApiUrl: () => Promise<string>
       apiLogin: (credentials: { email: string; password: string }) => Promise<any>
       login: (tokens: { accessToken: string; refreshToken: string }) => Promise<boolean>
       logout: () => Promise<boolean>

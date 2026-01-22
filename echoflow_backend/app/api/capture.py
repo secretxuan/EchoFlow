@@ -28,6 +28,8 @@ def get_capture_service(db: DBSession) -> CaptureService:
 
 @router.post("/upload", response_model=FrameUploadResponse)
 async def upload_frame(
+    user_id: CurrentUserId,
+    capture_service: CaptureService = Depends(get_capture_service),
     image: UploadFile = File(...),
     timestamp: datetime = Form(...),
     app_name: Optional[str] = Form(None),
@@ -35,9 +37,7 @@ async def upload_frame(
     window_title: Optional[str] = Form(None),
     ocr_text: Optional[str] = Form(None),
     is_sensitive: bool = Form(False),
-    p_hash: Optional[str] = Form(None),
-    user_id: str = Depends(CurrentUserId),
-    capture_service: CaptureService = Depends(get_capture_service)
+    p_hash: Optional[str] = Form(None)
 ):
     """
     上传截图帧
@@ -72,7 +72,7 @@ async def upload_frame(
 @router.get("/events/{event_id}", response_model=EventResponse)
 async def get_event(
     event_id: UUID,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     capture_service: CaptureService = Depends(get_capture_service)
 ):
     """获取事件详情"""
@@ -83,7 +83,7 @@ async def get_event(
 @router.delete("/events/{event_id}", response_model=BaseResponse)
 async def delete_event(
     event_id: UUID,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     capture_service: CaptureService = Depends(get_capture_service)
 ):
     """删除单个事件"""
@@ -99,7 +99,7 @@ class DeleteTimeRangeRequest(BaseModel):
 @router.post("/events/delete-range")
 async def delete_time_range(
     data: DeleteTimeRangeRequest,
-    user_id: str = Depends(CurrentUserId),
+    user_id: CurrentUserId,
     capture_service: CaptureService = Depends(get_capture_service)
 ):
     """删除时间范围内的所有事件（隐私保护功能）"""
