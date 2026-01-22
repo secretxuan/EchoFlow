@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import './styles.css'
 
+// ===== 类型定义 =====
 interface Status {
   isRecording: boolean
   privacyMode: boolean
@@ -12,30 +13,216 @@ interface Settings {
   captureInterval: number
 }
 
+interface TimelineFrame {
+  id: string
+  time: string
+  img_url: string
+  thumbnail_url?: string
+  context?: string
+  activity_type?: string
+}
+
+interface SearchResult {
+  id: string
+  timestamp: string
+  screenshot_url: string
+  thumbnail_url?: string
+  similarity: number
+  window_title?: string
+  app_name?: string
+  ocr_summary?: string
+}
+
+interface Report {
+  id: string
+  report_date: string
+  status: string
+  content?: string
+}
+
+interface DailySummary {
+  total_captures: number
+  active_hours: number
+  top_apps: { app: string; duration: number }[]
+}
+
+// ===== 页面类型 =====
+type Page = 'home' | 'timeline' | 'search' | 'reports' | 'settings'
+
+// ===== 图标组件 =====
+const Icons = {
+  Home: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+      <polyline points="9 22 9 12 15 12 15 22"/>
+    </svg>
+  ),
+  Timeline: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="12" cy="12" r="10"/>
+      <polyline points="12 6 12 12 16 14"/>
+    </svg>
+  ),
+  Search: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="11" cy="11" r="8"/>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+    </svg>
+  ),
+  Report: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="16" y1="13" x2="8" y2="13"/>
+      <line x1="16" y1="17" x2="8" y2="17"/>
+    </svg>
+  ),
+  Settings: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>
+  ),
+  Record: () => (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <circle cx="12" cy="12" r="8"/>
+    </svg>
+  ),
+  Stop: () => (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <rect x="6" y="6" width="12" height="12" rx="2"/>
+    </svg>
+  ),
+  Shield: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+    </svg>
+  ),
+  Logout: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+      <polyline points="16 17 21 12 16 7"/>
+      <line x1="21" y1="12" x2="9" y2="12"/>
+    </svg>
+  ),
+  Star: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .962 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .962L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.962 0z"/>
+    </svg>
+  ),
+  ChevronLeft: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <polyline points="15 18 9 12 15 6"/>
+    </svg>
+  ),
+  ChevronRight: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <polyline points="9 18 15 12 9 6"/>
+    </svg>
+  ),
+  Send: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <line x1="22" y1="2" x2="11" y2="13"/>
+      <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+    </svg>
+  ),
+  Calendar: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+      <line x1="16" y1="2" x2="16" y2="6"/>
+      <line x1="8" y1="2" x2="8" y2="6"/>
+      <line x1="3" y1="10" x2="21" y2="10"/>
+    </svg>
+  ),
+  Play: () => (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <polygon points="5 3 19 12 5 21 5 3"/>
+    </svg>
+  ),
+  Pause: () => (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <rect x="6" y="4" width="4" height="16"/>
+      <rect x="14" y="4" width="4" height="16"/>
+    </svg>
+  ),
+  ZoomIn: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="11" cy="11" r="8"/>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+      <line x1="11" y1="8" x2="11" y2="14"/>
+      <line x1="8" y1="11" x2="14" y2="11"/>
+    </svg>
+  ),
+  User: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+      <circle cx="12" cy="7" r="4"/>
+    </svg>
+  ),
+  Mail: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+      <polyline points="22,6 12,13 2,6"/>
+    </svg>
+  ),
+  Lock: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+    </svg>
+  ),
+  Alert: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <circle cx="12" cy="12" r="10"/>
+      <line x1="12" y1="8" x2="12" y2="12"/>
+      <line x1="12" y1="16" x2="12.01" y2="16"/>
+    </svg>
+  ),
+  Check: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <polyline points="20 6 9 17 4 12"/>
+    </svg>
+  ),
+  Trash: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <polyline points="3 6 5 6 21 6"/>
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+    </svg>
+  ),
+  Download: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="7 10 12 15 17 10"/>
+      <line x1="12" y1="15" x2="12" y2="3"/>
+    </svg>
+  ),
+  Sparkles: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3z"/>
+      <path d="M5 19l.5 1.5L7 21l-1.5.5L5 23l-.5-1.5L3 21l1.5-.5L5 19z"/>
+      <path d="M19 5l.5 1.5L21 7l-1.5.5L19 9l-.5-1.5L17 7l1.5-.5L19 5z"/>
+    </svg>
+  ),
+}
+
+// ===== 主应用组件 =====
 function App() {
-  const [status, setStatus] = useState<Status>({
-    isRecording: false,
-    privacyMode: false,
-    isLoggedIn: false
-  })
-  const [showSettings, setShowSettings] = useState(false)
+  const [status, setStatus] = useState<Status>({ isRecording: false, privacyMode: false, isLoggedIn: false })
+  const [currentPage, setCurrentPage] = useState<Page>('home')
+  const [settings, setSettings] = useState<Settings>({ apiBaseUrl: 'http://localhost/api/v1', captureInterval: 5000 })
+  
+  // 登录状态
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const [loginEmail, setLoginEmail] = useState('')
   const [loginPassword, setLoginPassword] = useState('')
-  const [loginError, setLoginError] = useState('')
-  const [loginLoading, setLoginLoading] = useState(false)
-  const [settings, setSettings] = useState<Settings>({
-    apiBaseUrl: 'http://localhost/api/v1',
-    captureInterval: 5000
-  })
-  const [captureCount, setCaptureCount] = useState(0)
+  const [registerNickname, setRegisterNickname] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authLoading, setAuthLoading] = useState(false)
 
   useEffect(() => {
     loadStatus()
     loadSettings()
-    const interval = setInterval(() => {
-      loadStatus()
-      setCaptureCount(c => c + 1)
-    }, 3000)
+    const interval = setInterval(loadStatus, 5000)
     return () => clearInterval(interval)
   }, [])
 
@@ -57,49 +244,50 @@ function App() {
     }
   }
 
-  const handleToggleRecording = async () => {
-    await window.electronAPI.toggleRecording()
-    loadStatus()
-  }
-
-  const handleTogglePrivacy = async () => {
-    await window.electronAPI.togglePrivacy()
-    loadStatus()
-  }
-
   const handleLogin = async () => {
     if (!loginEmail || !loginPassword) {
-      setLoginError('请填写邮箱和密码')
+      setAuthError('请填写邮箱和密码')
       return
     }
-    
-    setLoginError('')
-    setLoginLoading(true)
-    
+    setAuthError('')
+    setAuthLoading(true)
     try {
-      const data = await window.electronAPI.apiLogin({
-        email: loginEmail,
-        password: loginPassword
-      })
-      
+      const data = await window.electronAPI.apiLogin({ email: loginEmail, password: loginPassword })
       if (data.requires_otp) {
-        setLoginError('需要两步验证，请使用网页版登录')
-        setLoginLoading(false)
+        setAuthError('需要两步验证，请使用网页版登录')
         return
       }
-      
-      await window.electronAPI.login({
-        accessToken: data.tokens.access_token,
-        refreshToken: data.tokens.refresh_token
-      })
-      
+      await window.electronAPI.login({ accessToken: data.tokens.access_token, refreshToken: data.tokens.refresh_token })
       setLoginEmail('')
       setLoginPassword('')
       loadStatus()
     } catch (error: any) {
-      setLoginError(error.message || '登录失败，请检查网络连接')
+      setAuthError(error.message || '登录失败')
     } finally {
-      setLoginLoading(false)
+      setAuthLoading(false)
+    }
+  }
+
+  const handleRegister = async () => {
+    if (!loginEmail || !loginPassword) {
+      setAuthError('请填写邮箱和密码')
+      return
+    }
+    setAuthError('')
+    setAuthLoading(true)
+    try {
+      await window.electronAPI.apiRegister({ email: loginEmail, password: loginPassword, nickname: registerNickname || undefined })
+      // 注册成功后自动登录
+      const data = await window.electronAPI.apiLogin({ email: loginEmail, password: loginPassword })
+      await window.electronAPI.login({ accessToken: data.tokens.access_token, refreshToken: data.tokens.refresh_token })
+      setLoginEmail('')
+      setLoginPassword('')
+      setRegisterNickname('')
+      loadStatus()
+    } catch (error: any) {
+      setAuthError(error.message || '注册失败')
+    } finally {
+      setAuthLoading(false)
     }
   }
 
@@ -108,291 +296,688 @@ function App() {
     loadStatus()
   }
 
-  const handleSaveSettings = async () => {
-    await window.electronAPI.saveSettings(settings)
-    setShowSettings(false)
-  }
-
-  const handleResetApiUrl = async () => {
-    const defaultUrl = await window.electronAPI.resetApiUrl()
-    setSettings({ ...settings, apiBaseUrl: defaultUrl })
-  }
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleLogin()
+    if (e.key === 'Enter') {
+      authMode === 'login' ? handleLogin() : handleRegister()
+    }
   }
 
-  // 设置页面
-  if (showSettings) {
+  // ===== 登录/注册页面 =====
+  if (!status.isLoggedIn) {
     return (
-      <div className="app">
-        <div className="window-drag" />
-        <div className="settings-page">
-          <button className="back-button" onClick={() => setShowSettings(false)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M19 12H5M12 19l-7-7 7-7"/>
-            </svg>
-            返回
-          </button>
-          
-          <h1>设置</h1>
-          
-          <div className="settings-section">
-            <label>API 服务器</label>
-            <div className="input-row">
-              <input
-                type="text"
-                value={settings.apiBaseUrl}
-                onChange={(e) => setSettings({ ...settings, apiBaseUrl: e.target.value })}
-                placeholder="http://localhost/api/v1"
-              />
-              <button className="reset-btn" onClick={handleResetApiUrl}>
-                重置
-              </button>
+      <div className="auth-page">
+        <div className="auth-bg">
+          <div className="auth-orb orb-1" />
+          <div className="auth-orb orb-2" />
+          <div className="auth-orb orb-3" />
+        </div>
+        
+        <div className="auth-container">
+          <div className="auth-logo">
+            <div className="logo-icon">
+              <Icons.Star />
             </div>
-            <p className="hint">Docker 部署后使用 http://localhost/api/v1</p>
+            <h1>EchoFlow</h1>
+            <p>智能屏幕记录 · AI 日报生成</p>
           </div>
 
-          <div className="settings-section">
-            <label>截图间隔</label>
-            <div className="radio-group">
-              {[
-                { value: 3000, label: '3 秒' },
-                { value: 5000, label: '5 秒' },
-                { value: 10000, label: '10 秒' },
-                { value: 30000, label: '30 秒' },
-              ].map(opt => (
+          <div className="auth-tabs">
+            <button className={`auth-tab ${authMode === 'login' ? 'active' : ''}`} onClick={() => { setAuthMode('login'); setAuthError('') }}>
+              登录
+            </button>
+            <button className={`auth-tab ${authMode === 'register' ? 'active' : ''}`} onClick={() => { setAuthMode('register'); setAuthError('') }}>
+              注册
+            </button>
+          </div>
+
+          <div className="auth-form">
+            {authMode === 'register' && (
+              <div className="input-group">
+                <Icons.User />
+                <input
+                  type="text"
+                  value={registerNickname}
+                  onChange={(e) => setRegisterNickname(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder="昵称（选填）"
+                />
+              </div>
+            )}
+            <div className="input-group">
+              <Icons.Mail />
+              <input
+                type="email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="邮箱地址"
+                autoFocus
+              />
+            </div>
+            <div className="input-group">
+              <Icons.Lock />
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="密码"
+              />
+            </div>
+
+            {authError && (
+              <div className="auth-error">
+                <Icons.Alert />
+                {authError}
+              </div>
+            )}
+
+            <button className="auth-submit" onClick={authMode === 'login' ? handleLogin : handleRegister} disabled={authLoading}>
+              {authLoading ? <div className="spinner" /> : authMode === 'login' ? '登录' : '创建账号'}
+            </button>
+          </div>
+
+          <div className="auth-footer">
+            <button className="settings-link" onClick={() => setCurrentPage('settings')}>
+              <Icons.Settings />
+              服务器: {settings.apiBaseUrl}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // ===== 主应用界面 =====
+  return (
+    <div className="app-container">
+      {/* 侧边栏 */}
+      <aside className="sidebar">
+        <div className="sidebar-logo">
+          <Icons.Star />
+          <span>EchoFlow</span>
+        </div>
+
+        <nav className="sidebar-nav">
+          <NavItem icon={<Icons.Home />} label="首页" active={currentPage === 'home'} onClick={() => setCurrentPage('home')} />
+          <NavItem icon={<Icons.Timeline />} label="时间轴" active={currentPage === 'timeline'} onClick={() => setCurrentPage('timeline')} />
+          <NavItem icon={<Icons.Search />} label="搜索" active={currentPage === 'search'} onClick={() => setCurrentPage('search')} />
+          <NavItem icon={<Icons.Report />} label="日报" active={currentPage === 'reports'} onClick={() => setCurrentPage('reports')} />
+          <NavItem icon={<Icons.Settings />} label="设置" active={currentPage === 'settings'} onClick={() => setCurrentPage('settings')} />
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="recording-status">
+            <span className={`status-dot ${status.isRecording ? 'recording' : 'paused'}`} />
+            <span>{status.isRecording ? '录制中' : '已暂停'}</span>
+          </div>
+          <button className="logout-btn" onClick={handleLogout}>
+            <Icons.Logout />
+          </button>
+        </div>
+      </aside>
+
+      {/* 主内容区 */}
+      <main className="main-content">
+        {currentPage === 'home' && <HomePage status={status} onStatusChange={loadStatus} />}
+        {currentPage === 'timeline' && <TimelinePage />}
+        {currentPage === 'search' && <SearchPage />}
+        {currentPage === 'reports' && <ReportsPage />}
+        {currentPage === 'settings' && <SettingsPage settings={settings} onSettingsChange={loadSettings} />}
+      </main>
+    </div>
+  )
+}
+
+// ===== 导航项组件 =====
+function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button className={`nav-item ${active ? 'active' : ''}`} onClick={onClick}>
+      {icon}
+      <span>{label}</span>
+    </button>
+  )
+}
+
+// ===== 首页组件 =====
+function HomePage({ status, onStatusChange }: { status: Status; onStatusChange: () => void }) {
+  const [dailySummary, setDailySummary] = useState<DailySummary | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    loadDailySummary()
+  }, [])
+
+  const loadDailySummary = async () => {
+    try {
+      const today = new Date().toISOString().split('T')[0]
+      const data = await window.electronAPI.apiRequest({
+        method: 'GET',
+        endpoint: `/timeline/summary?date=${today}`
+      })
+      setDailySummary(data)
+    } catch (e) {
+      console.error('Failed to load daily summary:', e)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleToggleRecording = async () => {
+    await window.electronAPI.toggleRecording()
+    onStatusChange()
+  }
+
+  const handleTogglePrivacy = async () => {
+    await window.electronAPI.togglePrivacy()
+    onStatusChange()
+  }
+
+  return (
+    <div className="home-page">
+      <header className="page-header">
+        <h1>今日概览</h1>
+        <p>{new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}</p>
+      </header>
+
+      <div className="home-grid">
+        {/* 录制控制卡片 */}
+        <div className="card recording-card">
+          <div className={`recording-visual ${status.isRecording ? 'active' : ''}`}>
+            <div className="recording-ring">
+              <div className="ring-inner">
+                {status.isRecording ? <Icons.Record /> : <Icons.Stop />}
+              </div>
+              {status.isRecording && <div className="ring-pulse" />}
+            </div>
+          </div>
+          <div className="recording-info">
+            <h2>{status.isRecording ? '正在录制' : '已暂停'}</h2>
+            <p>{status.isRecording ? '屏幕活动记录中...' : '点击开始录制'}</p>
+          </div>
+          <div className="recording-actions">
+            <button className={`btn-primary ${status.isRecording ? 'danger' : ''}`} onClick={handleToggleRecording}>
+              {status.isRecording ? '暂停录制' : '开始录制'}
+            </button>
+            <button className={`btn-secondary ${status.privacyMode ? 'active' : ''}`} onClick={handleTogglePrivacy}>
+              <Icons.Shield />
+              {status.privacyMode ? '隐私模式中' : '隐私模式'}
+            </button>
+          </div>
+        </div>
+
+        {/* 统计卡片 */}
+        <div className="card stats-card">
+          <h3>今日统计</h3>
+          {loading ? (
+            <div className="loading-spinner"><div className="spinner" /></div>
+          ) : dailySummary ? (
+            <div className="stats-grid">
+              <div className="stat-item">
+                <span className="stat-value">{dailySummary.total_captures}</span>
+                <span className="stat-label">截图数</span>
+              </div>
+              <div className="stat-item">
+                <span className="stat-value">{dailySummary.active_hours.toFixed(1)}</span>
+                <span className="stat-label">活跃小时</span>
+              </div>
+            </div>
+          ) : (
+            <p className="no-data">暂无数据</p>
+          )}
+        </div>
+
+        {/* 常用应用 */}
+        <div className="card apps-card">
+          <h3>常用应用</h3>
+          {loading ? (
+            <div className="loading-spinner"><div className="spinner" /></div>
+          ) : dailySummary?.top_apps?.length ? (
+            <div className="apps-list">
+              {dailySummary.top_apps.slice(0, 5).map((app, i) => (
+                <div key={i} className="app-item">
+                  <span className="app-name">{app.app}</span>
+                  <span className="app-time">{Math.round(app.duration / 60)}分钟</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="no-data">暂无数据</p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ===== 时间轴页面 =====
+function TimelinePage() {
+  const [frames, setFrames] = useState<TimelineFrame[]>([])
+  const [loading, setLoading] = useState(true)
+  const [currentIndex, setCurrentIndex] = useState(0)
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [showFullscreen, setShowFullscreen] = useState(false)
+
+  useEffect(() => {
+    loadFrames()
+  }, [selectedDate])
+
+  useEffect(() => {
+    let timer: NodeJS.Timeout
+    if (isPlaying && frames.length > 0) {
+      timer = setInterval(() => {
+        setCurrentIndex(prev => {
+          if (prev >= frames.length - 1) {
+            setIsPlaying(false)
+            return prev
+          }
+          return prev + 1
+        })
+      }, 500)
+    }
+    return () => clearInterval(timer)
+  }, [isPlaying, frames.length])
+
+  const loadFrames = async () => {
+    setLoading(true)
+    try {
+      const start = `${selectedDate}T00:00:00`
+      const end = `${selectedDate}T23:59:59`
+      const data = await window.electronAPI.apiRequest({
+        method: 'GET',
+        endpoint: `/timeline/frames?start_time=${start}&end_time=${end}&limit=500`
+      })
+      setFrames(data.frames || [])
+      setCurrentIndex(0)
+    } catch (e: any) {
+      if (e.message === 'SESSION_EXPIRED') {
+        window.electronAPI.logout()
+      }
+      console.error('Failed to load frames:', e)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const currentFrame = frames[currentIndex]
+
+  const handlePrev = () => { setCurrentIndex(Math.max(0, currentIndex - 1)); setIsPlaying(false) }
+  const handleNext = () => { setCurrentIndex(Math.min(frames.length - 1, currentIndex + 1)); setIsPlaying(false) }
+
+  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key === 'ArrowLeft') handlePrev()
+    if (e.key === 'ArrowRight') handleNext()
+    if (e.key === ' ') { e.preventDefault(); setIsPlaying(p => !p) }
+    if (e.key === 'Escape') setShowFullscreen(false)
+  }, [currentIndex, frames.length])
+
+  useEffect(() => {
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [handleKeyDown])
+
+  return (
+    <div className="timeline-page">
+      <header className="page-header">
+        <h1>时间轴</h1>
+        <div className="date-picker">
+          <Icons.Calendar />
+          <input type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} />
+        </div>
+      </header>
+
+      {loading ? (
+        <div className="loading-container"><div className="spinner large" /></div>
+      ) : frames.length === 0 ? (
+        <div className="empty-state">
+          <Icons.Timeline />
+          <p>该日期没有记录</p>
+        </div>
+      ) : (
+        <div className="timeline-content">
+          {/* 主视图 */}
+          <div className="timeline-viewer">
+            <div className="viewer-main" onClick={() => setShowFullscreen(true)}>
+              <img src={currentFrame?.img_url || currentFrame?.thumbnail_url} alt="" />
+              
+              <button className="viewer-nav prev" onClick={(e) => { e.stopPropagation(); handlePrev() }} disabled={currentIndex === 0}>
+                <Icons.ChevronLeft />
+              </button>
+              <button className="viewer-nav next" onClick={(e) => { e.stopPropagation(); handleNext() }} disabled={currentIndex === frames.length - 1}>
+                <Icons.ChevronRight />
+              </button>
+
+              <div className="viewer-info">
+                <span className="viewer-time">{currentFrame?.time ? new Date(currentFrame.time).toLocaleTimeString('zh-CN') : ''}</span>
+                <span className="viewer-context">{currentFrame?.context || currentFrame?.activity_type || ''}</span>
+              </div>
+            </div>
+
+            {/* 播放控制 */}
+            <div className="viewer-controls">
+              <button onClick={() => setIsPlaying(!isPlaying)}>
+                {isPlaying ? <Icons.Pause /> : <Icons.Play />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={frames.length - 1}
+                value={currentIndex}
+                onChange={(e) => { setCurrentIndex(parseInt(e.target.value)); setIsPlaying(false) }}
+              />
+              <span className="frame-counter">{currentIndex + 1} / {frames.length}</span>
+            </div>
+
+            {/* 缩略图条 */}
+            <div className="thumbnail-strip">
+              {frames.map((frame, i) => (
                 <button
-                  key={opt.value}
-                  className={`radio-btn ${settings.captureInterval === opt.value ? 'active' : ''}`}
-                  onClick={() => setSettings({ ...settings, captureInterval: opt.value })}
+                  key={i}
+                  className={`thumbnail ${i === currentIndex ? 'active' : ''}`}
+                  onClick={() => { setCurrentIndex(i); setIsPlaying(false) }}
                 >
-                  {opt.label}
+                  <img src={frame.thumbnail_url || frame.img_url} alt="" />
                 </button>
               ))}
             </div>
           </div>
-
-          <button className="primary-btn" onClick={handleSaveSettings}>
-            保存设置
-          </button>
         </div>
-      </div>
-    )
+      )}
+
+      {/* 全屏预览 */}
+      {showFullscreen && currentFrame && (
+        <div className="fullscreen-modal" onClick={() => setShowFullscreen(false)}>
+          <img src={currentFrame.img_url || currentFrame.thumbnail_url} alt="" onClick={(e) => e.stopPropagation()} />
+          <button className="close-btn" onClick={() => setShowFullscreen(false)}>×</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ===== 搜索页面 =====
+function SearchPage() {
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<SearchResult[]>([])
+  const [loading, setLoading] = useState(false)
+  const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null)
+
+  const handleSearch = async () => {
+    if (!query.trim()) return
+    setLoading(true)
+    try {
+      const data = await window.electronAPI.apiRequest({
+        method: 'POST',
+        endpoint: '/search/semantic',
+        body: { query: query.trim(), top_k: 20 }
+      })
+      setResults(data.results || [])
+    } catch (e: any) {
+      if (e.message === 'SESSION_EXPIRED') {
+        window.electronAPI.logout()
+      }
+      console.error('Search failed:', e)
+    } finally {
+      setLoading(false)
+    }
   }
 
-  // 登录页面
-  if (!status.isLoggedIn) {
-    return (
-      <div className="app">
-        <div className="window-drag" />
-        <div className="login-page">
-          {/* 背景动画 */}
-          <div className="bg-gradient" />
-          <div className="bg-orb orb-1" />
-          <div className="bg-orb orb-2" />
-          
-          <div className="login-content">
-            {/* Logo */}
-            <div className="logo-container">
-              <div className="logo">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .962 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .962L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.962 0z"/>
-                </svg>
-              </div>
-              <h1>EchoFlow</h1>
-              <p>智能屏幕记录 · AI 日报生成</p>
-            </div>
-            
-            {/* 登录表单 */}
-            <div className="login-form">
-              <div className="input-wrapper">
-                <svg className="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
-                  <polyline points="22,6 12,13 2,6"/>
-                </svg>
-                <input
-                  type="email"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="邮箱地址"
-                  autoFocus
-                />
-              </div>
-              
-              <div className="input-wrapper">
-                <svg className="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                </svg>
-                <input
-                  type="password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="密码"
-                />
-              </div>
-              
-              {loginError && (
-                <div className="error-message">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10"/>
-                    <line x1="12" y1="8" x2="12" y2="12"/>
-                    <line x1="12" y1="16" x2="12.01" y2="16"/>
-                  </svg>
-                  {loginError}
-                </div>
-              )}
-              
-              <button 
-                className="login-btn" 
-                onClick={handleLogin}
-                disabled={loginLoading}
-              >
-                {loginLoading ? (
-                  <div className="spinner" />
-                ) : (
-                  <>
-                    登录
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <line x1="5" y1="12" x2="19" y2="12"/>
-                      <polyline points="12 5 19 12 12 19"/>
-                    </svg>
-                  </>
-                )}
-              </button>
-            </div>
-            
-            {/* 底部操作 */}
-            <div className="login-footer">
-              <button className="settings-link" onClick={() => setShowSettings(true)}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="3"/>
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-                </svg>
-                服务器设置
-              </button>
-              <span className="api-hint">API: {settings.apiBaseUrl}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') handleSearch()
   }
 
-  // 主界面
   return (
-    <div className="app">
-      <div className="window-drag" />
-      <div className="main-page">
-        {/* 头部 */}
-        <header className="header">
-          <div className="header-left">
-            <div className="mini-logo">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .962 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.582a.5.5 0 0 1 0 .962L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.962 0z"/>
-              </svg>
-            </div>
-            <span>EchoFlow</span>
-          </div>
-          <button className="icon-btn" onClick={() => setShowSettings(true)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-          </button>
-        </header>
+    <div className="search-page">
+      <header className="page-header">
+        <h1>智能搜索</h1>
+      </header>
 
-        {/* 状态卡片 */}
-        <div className="status-card">
-          <div className={`status-ring ${status.isRecording ? 'recording' : 'paused'}`}>
-            <div className="ring-inner">
-              {status.isRecording ? (
-                <svg viewBox="0 0 24 24" fill="currentColor">
-                  <circle cx="12" cy="12" r="8"/>
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" fill="currentColor">
-                  <rect x="6" y="6" width="12" height="12" rx="2"/>
-                </svg>
-              )}
-            </div>
-            {status.isRecording && <div className="ring-pulse" />}
+      <div className="search-box">
+        <Icons.Search />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="搜索你的屏幕记录... 例如：上周的会议、写的代码、看的文章"
+        />
+        <button onClick={handleSearch} disabled={loading}>
+          {loading ? <div className="spinner small" /> : <Icons.Send />}
+        </button>
+      </div>
+
+      <div className="search-results">
+        {results.length === 0 && !loading && (
+          <div className="empty-state">
+            <Icons.Sparkles />
+            <p>输入关键词搜索你的屏幕记录</p>
+            <span>支持自然语言，如"昨天看的那个视频"</span>
           </div>
-          <div className="status-text">
-            <h2>{status.isRecording ? '正在录制' : '已暂停'}</h2>
-            <p>{status.isRecording ? '屏幕活动记录中...' : '点击下方按钮开始'}</p>
-          </div>
-          {status.privacyMode && (
-            <div className="privacy-badge">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-              </svg>
-              隐私模式
+        )}
+
+        <div className="results-grid">
+          {results.map((result) => (
+            <div key={result.id} className="result-card" onClick={() => setSelectedResult(result)}>
+              <img src={result.thumbnail_url || result.screenshot_url} alt="" />
+              <div className="result-info">
+                <span className="result-time">{new Date(result.timestamp).toLocaleString('zh-CN')}</span>
+                <span className="result-app">{result.app_name || '未知应用'}</span>
+                {result.ocr_summary && <p className="result-summary">{result.ocr_summary}</p>}
+              </div>
             </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 详情弹窗 */}
+      {selectedResult && (
+        <div className="detail-modal" onClick={() => setSelectedResult(null)}>
+          <div className="detail-content" onClick={(e) => e.stopPropagation()}>
+            <img src={selectedResult.screenshot_url} alt="" />
+            <div className="detail-info">
+              <h3>{selectedResult.app_name || '未知应用'}</h3>
+              <p>{selectedResult.window_title}</p>
+              <span>{new Date(selectedResult.timestamp).toLocaleString('zh-CN')}</span>
+            </div>
+            <button className="close-btn" onClick={() => setSelectedResult(null)}>×</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ===== 日报页面 =====
+function ReportsPage() {
+  const [reports, setReports] = useState<Report[]>([])
+  const [selectedReport, setSelectedReport] = useState<Report | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [generating, setGenerating] = useState(false)
+
+  useEffect(() => {
+    loadReports()
+  }, [])
+
+  const loadReports = async () => {
+    setLoading(true)
+    try {
+      const data = await window.electronAPI.apiRequest({
+        method: 'GET',
+        endpoint: '/reports?limit=30'
+      })
+      setReports(data.reports || [])
+    } catch (e) {
+      console.error('Failed to load reports:', e)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const loadReportDetail = async (id: string) => {
+    try {
+      const data = await window.electronAPI.apiRequest({
+        method: 'GET',
+        endpoint: `/reports/${id}`
+      })
+      setSelectedReport(data)
+    } catch (e) {
+      console.error('Failed to load report detail:', e)
+    }
+  }
+
+  const generateReport = async () => {
+    setGenerating(true)
+    try {
+      const today = new Date().toISOString().split('T')[0]
+      await window.electronAPI.apiRequest({
+        method: 'POST',
+        endpoint: '/reports/generate',
+        body: { date: today }
+      })
+      // 等待生成完成
+      setTimeout(() => {
+        loadReports()
+        setGenerating(false)
+      }, 3000)
+    } catch (e) {
+      console.error('Failed to generate report:', e)
+      setGenerating(false)
+    }
+  }
+
+  return (
+    <div className="reports-page">
+      <header className="page-header">
+        <h1>日报</h1>
+        <button className="btn-primary" onClick={generateReport} disabled={generating}>
+          {generating ? <div className="spinner small" /> : <Icons.Sparkles />}
+          {generating ? '生成中...' : '生成今日日报'}
+        </button>
+      </header>
+
+      <div className="reports-layout">
+        {/* 日报列表 */}
+        <div className="reports-list">
+          {loading ? (
+            <div className="loading-spinner"><div className="spinner" /></div>
+          ) : reports.length === 0 ? (
+            <div className="empty-state small">
+              <Icons.Report />
+              <p>暂无日报</p>
+            </div>
+          ) : (
+            reports.map((report) => (
+              <button
+                key={report.id}
+                className={`report-item ${selectedReport?.id === report.id ? 'active' : ''}`}
+                onClick={() => loadReportDetail(report.id)}
+              >
+                <Icons.Calendar />
+                <span>{new Date(report.report_date).toLocaleDateString('zh-CN')}</span>
+                <span className={`status ${report.status}`}>{report.status === 'published' ? '已发布' : '草稿'}</span>
+              </button>
+            ))
           )}
         </div>
 
-        {/* 控制按钮 */}
-        <div className="controls">
-          <button 
-            className={`control-btn ${status.isRecording ? 'stop' : 'start'}`}
-            onClick={handleToggleRecording}
-          >
-            {status.isRecording ? (
-              <>
-                <svg viewBox="0 0 24 24" fill="currentColor">
-                  <rect x="6" y="6" width="12" height="12" rx="2"/>
-                </svg>
-                暂停录制
-              </>
-            ) : (
-              <>
-                <svg viewBox="0 0 24 24" fill="currentColor">
-                  <circle cx="12" cy="12" r="8"/>
-                </svg>
-                开始录制
-              </>
-            )}
-          </button>
+        {/* 日报详情 */}
+        <div className="report-detail">
+          {selectedReport ? (
+            <>
+              <div className="report-header">
+                <h2>{new Date(selectedReport.report_date).toLocaleDateString('zh-CN')} 日报</h2>
+              </div>
+              <div className="report-content markdown">
+                {selectedReport.content ? (
+                  <div dangerouslySetInnerHTML={{ __html: selectedReport.content.replace(/\n/g, '<br/>') }} />
+                ) : (
+                  <p className="no-content">正在生成中...</p>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="empty-state">
+              <Icons.Report />
+              <p>选择一份日报查看</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
 
-          <button 
-            className={`control-btn secondary ${status.privacyMode ? 'active' : ''}`}
-            onClick={handleTogglePrivacy}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            {status.privacyMode ? '关闭隐私' : '隐私模式'}
-          </button>
+// ===== 设置页面 =====
+function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSettingsChange: () => void }) {
+  const [localSettings, setLocalSettings] = useState(settings)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setLocalSettings(settings)
+  }, [settings])
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      await window.electronAPI.saveSettings(localSettings)
+      onSettingsChange()
+    } catch (e) {
+      console.error('Failed to save settings:', e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleReset = async () => {
+    const defaultUrl = await window.electronAPI.resetApiUrl()
+    setLocalSettings(prev => ({ ...prev, apiBaseUrl: defaultUrl }))
+  }
+
+  return (
+    <div className="settings-page">
+      <header className="page-header">
+        <h1>设置</h1>
+      </header>
+
+      <div className="settings-content">
+        <div className="setting-group">
+          <label>API 服务器地址</label>
+          <div className="setting-input-row">
+            <input
+              type="text"
+              value={localSettings.apiBaseUrl}
+              onChange={(e) => setLocalSettings(prev => ({ ...prev, apiBaseUrl: e.target.value }))}
+            />
+            <button className="btn-secondary" onClick={handleReset}>重置</button>
+          </div>
+          <span className="setting-hint">Docker 部署后使用 http://localhost/api/v1</span>
         </div>
 
-        {/* 快捷操作 */}
-        <div className="quick-actions">
-          <button 
-            className="action-btn"
-            onClick={() => window.open('http://localhost', '_blank')}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-              <line x1="3" y1="9" x2="21" y2="9"/>
-              <line x1="9" y1="21" x2="9" y2="9"/>
-            </svg>
-            打开面板
-          </button>
-          <button className="action-btn" onClick={handleLogout}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
-              <polyline points="16 17 21 12 16 7"/>
-              <line x1="21" y1="12" x2="9" y2="12"/>
-            </svg>
-            退出登录
-          </button>
+        <div className="setting-group">
+          <label>截图间隔</label>
+          <div className="setting-options">
+            {[
+              { value: 3000, label: '3 秒' },
+              { value: 5000, label: '5 秒' },
+              { value: 10000, label: '10 秒' },
+              { value: 30000, label: '30 秒' },
+            ].map(opt => (
+              <button
+                key={opt.value}
+                className={`option-btn ${localSettings.captureInterval === opt.value ? 'active' : ''}`}
+                onClick={() => setLocalSettings(prev => ({ ...prev, captureInterval: opt.value }))}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
+
+        <button className="btn-primary save-btn" onClick={handleSave} disabled={saving}>
+          {saving ? <div className="spinner small" /> : <Icons.Check />}
+          保存设置
+        </button>
       </div>
     </div>
   )

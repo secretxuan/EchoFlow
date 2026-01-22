@@ -39,16 +39,23 @@ function createWindow() {
   // 获取屏幕尺寸，窗口居中显示
   const { width: screenWidth, height: screenHeight } = screen.getPrimaryDisplay().workAreaSize
   
+  // 完整应用窗口尺寸
+  const windowWidth = 1200
+  const windowHeight = 800
+  
   mainWindow = new BrowserWindow({
-    width: 420,
-    height: 600,
-    x: Math.round((screenWidth - 420) / 2),
-    y: Math.round((screenHeight - 600) / 2),
-    show: true, // 默认显示窗口
-    frame: true, // 显示窗口边框（包含关闭按钮）
-    resizable: false,
-    skipTaskbar: false, // 在任务栏显示
+    width: windowWidth,
+    height: windowHeight,
+    minWidth: 900,
+    minHeight: 600,
+    x: Math.round((screenWidth - windowWidth) / 2),
+    y: Math.round((screenHeight - windowHeight) / 2),
+    show: true,
+    frame: true,
+    resizable: true, // 允许调整大小
+    skipTaskbar: false,
     titleBarStyle: 'hiddenInset', // macOS 隐藏标题栏但保留控制按钮
+    backgroundColor: '#0a0a0f',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -360,6 +367,107 @@ function setupIPC() {
   // 获取最近截图
   ipcMain.handle('get-recent-captures', () => {
     return captureService?.getRecentCaptures() || []
+  })
+  
+  // 注册账号
+  ipcMain.handle('api-register', async (_, { email, password, nickname }) => {
+    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const registerUrl = `${baseUrl}/auth/register`
+    
+    console.log('[API] Register attempt to:', registerUrl)
+    
+    try {
+      const response = await fetch(registerUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, nickname })
+      })
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ message: '注册失败' })) as { message?: string }
+        throw new Error(errorData.message || `注册失败 (${response.status})`)
+      }
+      
+      const data = await response.json()
+      console.log('[API] Register successful')
+      return data
+    } catch (err) {
+      const error = err as Error
+      console.error('[API] Register error:', error.message)
+      throw new Error(error.message || '网络错误')
+    }
+  })
+  
+  // 通用 API 请求
+  ipcMain.handle('api-request', async (_, { method, endpoint, body }) => {
+    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const accessToken = store.get('accessToken')
+    const url = `${baseUrl}${endpoint}`
+    
+    console.log(`[API] ${method} ${url}`)
+    
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {})
+        },
+        ...(body ? { body: JSON.stringify(body) } : {})
+      })
+      
+      // Token 过期，尝试刷新
+      if (response.status === 401) {
+        const refreshToken = store.get('refreshToken')
+        if (refreshToken) {
+          const refreshResponse = await fetch(`${baseUrl}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refresh_token: refreshToken })
+          })
+          
+          if (refreshResponse.ok) {
+            const tokens = await refreshResponse.json() as { access_token: string; refresh_token: string }
+            store.set('accessToken', tokens.access_token)
+            store.set('refreshToken', tokens.refresh_token)
+            
+            // 重试原始请求
+            const retryResponse = await fetch(url, {
+              method,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${tokens.access_token}`
+              },
+              ...(body ? { body: JSON.stringify(body) } : {})
+            })
+            
+            if (!retryResponse.ok) {
+              throw new Error(`请求失败 (${retryResponse.status})`)
+            }
+            return await retryResponse.json()
+          } else {
+            // 刷新失败，需要重新登录
+            store.set('accessToken', '')
+            store.set('refreshToken', '')
+            throw new Error('SESSION_EXPIRED')
+          }
+        }
+        throw new Error('SESSION_EXPIRED')
+      }
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({})) as { message?: string }
+        throw new Error(errorData.message || `请求失败 (${response.status})`)
+      }
+      
+      // 检查是否有内容返回
+      const text = await response.text()
+      return text ? JSON.parse(text) : null
+    } catch (err) {
+      const error = err as Error
+      console.error('[API] Request error:', error.message)
+      throw error
+    }
   })
 }
 
