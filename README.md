@@ -15,12 +15,12 @@ EchoFlow 是一款智能屏幕记录与分析工具，帮助你回溯工作历�
 git clone <repo-url>
 cd FocusFlow
 
-# 2. 配置 AI API Key
-cp echoflow_backend/env.example echoflow_backend/.env
-# 编辑 .env 文件，设置 LLM_API_KEY
+# 2. 配置环境变量
+cp echoflow_backend/.env.example echoflow_backend/.env
+# 编辑 .env 文件，配置你的 AI API（见下方配置说明）
 
 # 3. 启动所有服务
-./start.sh
+docker compose up -d --build
 ```
 
 服务启动后：
@@ -39,10 +39,10 @@ npm start
 ## 📱 使用流程
 
 1. **注册账号** - 打开 http://localhost，点击注册
-2. **安装桌面客户端** - 运行桌面客户端并登录
-3. **开始录制** - 桌面客户端自动录制屏幕
+2. **启动桌面客户端** - 运行桌面客户端并登录同一账号
+3. **开始录制** - 点击"开始录制"，客户端自动截屏上传
 4. **查看回放** - Web 面板查看时间轴、搜索历史
-5. **生成日报** - AI 自动生成工作日报
+5. **生成日报** - 点击"生成日报"，AI 自动分析生成
 
 ## 🏗️ 项目结构
 
@@ -51,25 +51,47 @@ FocusFlow/
 ├── echoflow_backend/    # Python 后端 (FastAPI)
 ├── echoflow_web/        # Web 前端 (React + Vite)
 ├── echoflow_desktop/    # 桌面客户端 (Electron)
-├── docker-compose.yml   # Docker 部署配置
-└── start.sh             # 一键启动脚本
+└── docker-compose.yml   # Docker 部署配置
 ```
 
 ## ⚙️ 配置说明
 
-### 环境变量 (echoflow_backend/.env)
+编辑 `echoflow_backend/.env` 文件：
+
+### 🤖 LLM 配置（必须）
 
 ```env
-# LLM 配置 (必须)
-LLM_PROVIDER=gemini           # gemini / openai / claude
-LLM_API_KEY=your-api-key      # API Key
-LLM_MODEL=gemini-2.0-flash    # 模型名称
-LLM_BASE_URL=                 # 可选，自定义 API 地址
-
-# Embedding 配置
-EMBEDDING_PROVIDER=gemini
-EMBEDDING_API_KEY=            # 留空则使用 LLM_API_KEY
+# 提供商: gemini / openai / claude
+LLM_PROVIDER=gemini
+LLM_API_KEY=你的API密钥
+LLM_MODEL=gemini-2.0-flash    # 或留空使用默认
+LLM_BASE_URL=                 # 留空使用官方API，或填代理地址
 ```
+
+**官方 API 获取**：
+- Gemini: https://ai.google.dev/
+- OpenAI: https://platform.openai.com/
+- Claude: https://console.anthropic.com/
+
+**代理服务示例**：
+```env
+LLM_PROVIDER=gemini           # 即使用代理也要写 gemini/openai
+LLM_API_KEY=your-proxy-key
+LLM_MODEL=gemini-3-flash
+LLM_BASE_URL=https://proxy.company.com/api
+```
+
+### 📊 Embedding 配置（语义搜索）
+
+```env
+EMBEDDING_PROVIDER=gemini     # gemini / openai
+EMBEDDING_API_KEY=            # 留空则使用 LLM_API_KEY
+EMBEDDING_MODEL=              # 留空使用默认，或填你的模型名
+EMBEDDING_BASE_URL=           # 留空则使用 LLM_BASE_URL
+EMBEDDING_DIMENSION=768       # Gemini=768, OpenAI=1536
+```
+
+> 💡 如果代理不支持 Embedding，搜索会自动降级为关键词搜索
 
 ### 桌面客户端设置
 
@@ -130,13 +152,30 @@ npm run dev      # 启动 Vite
 npm start        # 启动 Electron
 ```
 
+## 🧠 AI 功能
+
+### 视觉分析
+- 每张截图上传时自动调用视觉模型分析
+- 识别应用程序、屏幕内容、用户活动类型
+- 生成结构化描述，用于搜索和日报生成
+
+### 语义搜索
+- 使用 Embedding 向量进行相似度搜索
+- 支持自然语言查询（如"昨天写的那段代码"）
+- 自动降级为关键词搜索（当 Embedding 不可用时）
+
+### 智能日报
+- **Map-Reduce 策略**: 按小时分块处理大量数据
+- **AI 摘要**: 自动提取关键成就、时间分布、效率洞察
+- **定时生成**: 每天自动生成，也可手动触发
+
 ## 📝 技术栈
 
 - **后端**: Python, FastAPI, PostgreSQL, Redis, Celery
-- **AI**: LangChain, LangGraph, Gemini/OpenAI/Claude
+- **AI**: Gemini/OpenAI/Claude (视觉+文本+Embedding)
 - **前端**: React, Vite, Tailwind CSS, Zustand
 - **桌面**: Electron, TypeScript
-- **存储**: MinIO (S3 兼容), pgvector
+- **存储**: MinIO (S3 兼容), pgvector (向量搜索)
 
 ## 📄 License
 

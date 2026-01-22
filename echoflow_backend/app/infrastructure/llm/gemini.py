@@ -5,6 +5,7 @@ Google Gemini LLM 提供商实现
 from typing import List, Optional, AsyncIterator
 import httpx
 import json
+import base64
 
 from app.interfaces.llm import LLMMessage, LLMResponse, EmbeddingResponse
 from app.infrastructure.llm.base import BaseLLMProvider
@@ -345,6 +346,103 @@ class GeminiProvider(BaseLLMProvider):
             results.append(result)
         
         return results
+    
+    async def analyze_image(
+        self,
+        image_data: bytes,
+        prompt: str = "请详细描述这张截图的内容，包括：1.正在使用的应用程序 2.屏幕上显示的主要内容 3.用户可能正在进行的活动。用中文回答，简洁准确。",
+        model: Optional[str] = None
+    ) -> str:
+        """
+        使用视觉模型分析图片
+        返回图片的描述文本
+        """
+        # 视觉模型名称
+        vision_model = model or (
+            "gemini-2.0-flash" if not self.use_proxy else "gemini-3-flash"
+        )
+        
+        if self.use_proxy:
+            return await self._analyze_image_proxy(image_data, prompt, vision_model)
+        else:
+            return await self._analyze_image_native(image_data, prompt, vision_model)
+    
+    async def _analyze_image_proxy(
+        self,
+        image_data: bytes,
+        prompt: str,
+        model: str
+    ) -> str:
+        """使用代理服务分析图片（OpenAI 兼容格式）"""
+        try:
+            # 将图片转换为 base64
+            image_base64 = base64.b64encode(image_data).decode('utf-8')
+            
+            # OpenAI 兼容的多模态格式
+            payload = {
+                "model": model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/webp;base64,{image_base64}"
+                                }
+                            },
+                            {
+                                "type": "text",
+                                "text": prompt
+                            }
+                        ]
+                    }
+                ],
+                "max_tokens": 500
+            }
+            
+            response = await self._client.post("/chat/completions", json=payload)
+            response.raise_for_status()
+            
+            data = response.json()
+            return data["choices"][0]["message"]["content"]
+            
+        except httpx.HTTPStatusError as e:
+            raise LLMProviderException(provider="gemini", message=f"Vision HTTP {e.response.status_code}: {e.response.text}")
+        except Exception as e:
+            raise LLMProviderException(provider="gemini", message=f"Vision error: {str(e)}")
+    
+    async def _analyze_image_native(
+        self,
+        image_data: bytes,
+        prompt: str,
+        model: str
+    ) -> str:
+        """使用原生 Google SDK 分析图片"""
+        try:
+            from PIL import Image
+            import io
+            
+            # 加载图片
+            img = Image.open(io.BytesIO(image_data))
+            
+            gen_model = self._genai.GenerativeModel(
+                model_name=model,
+                safety_settings=self.safety_settings
+            )
+            
+            response = await gen_model.generate_content_async(
+                [prompt, img],
+                generation_config=self._genai.types.GenerationConfig(
+                    temperature=0.3,
+                    max_output_tokens=500,
+                )
+            )
+            
+            return response.text
+            
+        except Exception as e:
+            raise LLMProviderException(provider="gemini", message=f"Vision error: {str(e)}")
     
     async def health_check(self) -> bool:
         try:

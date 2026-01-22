@@ -13,6 +13,7 @@ from app.domain.schemas import EventResponse, FrameUploadResponse, BaseResponse
 from app.services import CaptureService
 from app.infrastructure.repositories import EventRepository
 from app.infrastructure.storage import MinIOStorage
+from app.infrastructure.llm import LLMProviderFactory
 from app.worker.tasks import process_embedding
 
 router = APIRouter(prefix="/capture")
@@ -22,7 +23,8 @@ def get_capture_service(db: DBSession) -> CaptureService:
     """获取数据捕获服务实例"""
     return CaptureService(
         event_repo=EventRepository(db),
-        storage=MinIOStorage()
+        storage=MinIOStorage(),
+        llm_factory=LLMProviderFactory()  # 添加 LLM 工厂用于视觉分析
     )
 
 

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
     EMBEDDING_API_KEY: str = ""  # 留空则使用 LLM_API_KEY
     EMBEDDING_MODEL: str = ""  # 留空则使用默认模型
+    EMBEDDING_BASE_URL: Optional[str] = None  # 留空则使用 LLM_BASE_URL
     EMBEDDING_DIMENSION: int = 768  # Gemini text-embedding-004 维度（OpenAI 为 1536）
     
     # ===== JWT 配置 =====
@@ -95,6 +96,11 @@ class Settings(BaseSettings):
     def effective_embedding_api_key(self) -> str:
         """获取 Embedding API Key"""
         return self.EMBEDDING_API_KEY or self.LLM_API_KEY
+    
+    @property
+    def effective_embedding_base_url(self) -> Optional[str]:
+        """获取 Embedding Base URL（留空则使用 LLM_BASE_URL）"""
+        return self.EMBEDDING_BASE_URL or self.LLM_BASE_URL
 
 
 settings = Settings()

@@ -1,6 +1,6 @@
 """
 数据捕获服务
-处理截图上传、元数据存储
+处理截图上传、AI视觉分析、元数据存储
 """
 from datetime import datetime
 from typing import Optional
@@ -11,6 +11,7 @@ from app.core.exceptions import BadRequestException, NotFoundException
 from app.domain.models import Event
 from app.infrastructure.repositories import EventRepository
 from app.infrastructure.storage import MinIOStorage
+from app.infrastructure.llm import LLMProviderFactory
 
 
 class CaptureService:
@@ -19,10 +20,12 @@ class CaptureService:
     def __init__(
         self,
         event_repo: EventRepository,
-        storage: MinIOStorage
+        storage: MinIOStorage,
+        llm_factory: Optional[LLMProviderFactory] = None
     ):
         self.event_repo = event_repo
         self.storage = storage
+        self.llm_factory = llm_factory
     
     async def upload_frame(
         self,
@@ -35,11 +38,12 @@ class CaptureService:
         ocr_text: Optional[str] = None,
         is_sensitive: bool = False,
         p_hash: Optional[str] = None,
-        event_metadata: Optional[dict] = None
+        event_metadata: Optional[dict] = None,
+        skip_ai_analysis: bool = False  # 是否跳过 AI 分析
     ) -> Event:
         """
         上传帧/截图
-        包含智能去重逻辑
+        包含智能去重逻辑和 AI 视觉分析
         """
         # 如果提供了 pHash，检查是否重复
         if p_hash:
@@ -62,13 +66,45 @@ class CaptureService:
             content_type="image/webp"
         )
         
-        # 生成 OCR 摘要
+        # AI 视觉分析（生成图片描述）
+        ai_description = None
+        if not skip_ai_analysis and self.llm_factory and not is_sensitive:
+            try:
+                llm = self.llm_factory.get_provider()
+                ai_description = await llm.analyze_image(
+                    image_data=image_data,
+                    prompt="""请分析这张屏幕截图，用中文简洁描述：
+1. 正在使用什么应用/网站
+2. 屏幕上的主要内容是什么
+3. 用户可能在做什么活动（如：编程、浏览网页、看视频、聊天等）
+
+输出格式：[应用名] 内容描述 - 活动类型
+示例：[VSCode] 正在编辑 Python 代码 - 编程开发"""
+                )
+            except Exception as e:
+                # AI 分析失败不影响上传
+                print(f"AI vision analysis failed: {e}")
+        
+        # 合并 OCR 和 AI 描述
+        final_ocr_text = ocr_text
+        if ai_description:
+            if ocr_text:
+                final_ocr_text = f"{ai_description}\n\n--- OCR 原文 ---\n{ocr_text}"
+            else:
+                final_ocr_text = ai_description
+        
+        # 生成摘要（优先使用 AI 描述）
         ocr_summary = None
-        if ocr_text:
+        if ai_description:
+            ocr_summary = ai_description[:200] if len(ai_description) > 200 else ai_description
+        elif ocr_text:
             ocr_summary = ocr_text[:200] if len(ocr_text) > 200 else ocr_text
         
         # 确定隐私级别
         privacy_level = 2 if is_sensitive else 0
+        
+        # 尝试从 AI 描述中提取活动类型
+        activity_type = self._extract_activity_type(ai_description)
         
         # 创建事件记录
         event = Event(
@@ -77,16 +113,41 @@ class CaptureService:
             app_name=app_name,
             app_bundle_id=app_bundle_id,
             window_title=window_title,
-            ocr_text=ocr_text,
+            ocr_text=final_ocr_text,
             ocr_summary=ocr_summary,
             screenshot_url=screenshot_url,
             thumbnail_url=thumbnail_url,
             p_hash=p_hash,
             privacy_level=privacy_level,
+            activity_type=activity_type,
             event_metadata=event_metadata
         )
         
         return await self.event_repo.save(event)
+    
+    def _extract_activity_type(self, ai_description: Optional[str]) -> Optional[str]:
+        """从 AI 描述中提取活动类型"""
+        if not ai_description:
+            return None
+        
+        # 关键词映射到活动类型
+        activity_keywords = {
+            "coding": ["编程", "代码", "开发", "VSCode", "IDE", "Terminal", "编辑器"],
+            "browsing": ["浏览", "网页", "Chrome", "Safari", "Firefox", "搜索"],
+            "communication": ["聊天", "邮件", "Slack", "微信", "会议", "Zoom", "Teams"],
+            "document": ["文档", "Word", "Excel", "PPT", "Notion", "写作"],
+            "design": ["设计", "Figma", "Photoshop", "Sketch"],
+            "entertainment": ["视频", "音乐", "游戏", "YouTube", "Netflix"],
+            "reading": ["阅读", "PDF", "文章", "书籍"],
+        }
+        
+        description_lower = ai_description.lower()
+        for activity, keywords in activity_keywords.items():
+            for keyword in keywords:
+                if keyword.lower() in description_lower:
+                    return activity
+        
+        return "other"
     
     async def get_event(self, event_id: UUID, user_id: UUID) -> Event:
         """获取事件详情"""

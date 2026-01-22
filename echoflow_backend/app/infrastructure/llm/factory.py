@@ -25,7 +25,8 @@ class LLMProviderFactory(ILLMProviderFactory):
         model: Optional[str] = None,
         base_url: Optional[str] = None,
         embedding_provider: Optional[str] = None,
-        embedding_api_key: Optional[str] = None
+        embedding_api_key: Optional[str] = None,
+        embedding_base_url: Optional[str] = None
     ):
         """
         初始化工厂
@@ -39,6 +40,7 @@ class LLMProviderFactory(ILLMProviderFactory):
         # Embedding 配置
         self.embedding_provider = embedding_provider or settings.EMBEDDING_PROVIDER
         self.embedding_api_key = embedding_api_key or settings.effective_embedding_api_key
+        self.embedding_base_url = embedding_base_url or settings.effective_embedding_base_url
     
     def _create_provider(
         self,
@@ -99,12 +101,14 @@ class LLMProviderFactory(ILLMProviderFactory):
             name = "gemini"
         
         if name not in self._embedding_providers:
-            # Embedding 使用专门的 API Key
+            # Embedding 使用专门的 API Key 和 Base URL
             api_key = self.embedding_api_key if name == self.embedding_provider else self.api_key
+            base_url = self.embedding_base_url if name == self.embedding_provider else None
             
             self._embedding_providers[name] = self._create_provider(
                 provider_name=name,
-                api_key=api_key
+                api_key=api_key,
+                base_url=base_url  # 现在正确传入 base_url
             )
         
         return self._embedding_providers[name]

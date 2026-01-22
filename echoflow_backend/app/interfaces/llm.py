@@ -91,6 +91,19 @@ class ILLMProvider(ABC):
         pass
     
     @abstractmethod
+    async def analyze_image(
+        self,
+        image_data: bytes,
+        prompt: str = "请描述这张截图的内容",
+        model: Optional[str] = None
+    ) -> str:
+        """
+        使用视觉模型分析图片
+        返回图片的描述文本
+        """
+        pass
+    
+    @abstractmethod
     async def health_check(self) -> bool:
         """
         健康检查
