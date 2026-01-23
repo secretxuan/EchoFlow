@@ -72,6 +72,12 @@ export class CaptureService {
    */
   private async captureFrame() {
     try {
+      // 检查是否正在录制
+      if (!this.store.get('isRecording')) {
+        console.log('[Capture] Recording is paused, skipping')
+        return
+      }
+
       // 检查隐私模式
       if (this.store.get('privacyMode')) {
         console.log('[Capture] Privacy mode enabled, skipping')

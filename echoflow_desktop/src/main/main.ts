@@ -20,10 +20,15 @@ const store = new Store<StoreSchema>({
     accessToken: '',
     refreshToken: '',
     captureInterval: 5000, // 5秒
-    isRecording: true,
+    isRecording: false, // 默认不录制，需要用户手动开启
     privacyMode: false,
     appBlacklist: [],
     domainBlacklist: [],
+    // LLM 配置
+    llmApiKey: '',  // 用户自己的 API Key
+    llmBaseUrl: '', // 用户自己的 API Base URL
+    llmModel: '',   // 留空使用服务端默认
+    visionModel: '', // 留空使用服务端默认
   }
 })
 
@@ -86,6 +91,11 @@ function createWindow() {
       event.preventDefault()
       mainWindow?.hide()
     }
+  })
+
+  // 监听窗口隐藏事件，用于处理用户手动关闭窗口时的状态
+  mainWindow.on('hide', () => {
+    console.log('[Window] Window hidden, recording state:', store.get('isRecording'))
   })
 }
 
@@ -318,7 +328,11 @@ function setupIPC() {
       apiBaseUrl: store.get('apiBaseUrl'),
       captureInterval: store.get('captureInterval'),
       appBlacklist: store.get('appBlacklist'),
-      domainBlacklist: store.get('domainBlacklist')
+      domainBlacklist: store.get('domainBlacklist'),
+      llmApiKey: store.get('llmApiKey') || '',
+      llmBaseUrl: store.get('llmBaseUrl') || '',
+      llmModel: store.get('llmModel') || '',
+      visionModel: store.get('visionModel') || ''
     }
   })
   
@@ -336,6 +350,11 @@ function setupIPC() {
     if (settings.captureInterval) store.set('captureInterval', settings.captureInterval)
     if (settings.appBlacklist) store.set('appBlacklist', settings.appBlacklist)
     if (settings.domainBlacklist) store.set('domainBlacklist', settings.domainBlacklist)
+    // 保存 LLM 配置（允许设置为空字符串表示使用默认）
+    if (settings.llmApiKey !== undefined) store.set('llmApiKey', settings.llmApiKey)
+    if (settings.llmBaseUrl !== undefined) store.set('llmBaseUrl', settings.llmBaseUrl)
+    if (settings.llmModel !== undefined) store.set('llmModel', settings.llmModel)
+    if (settings.visionModel !== undefined) store.set('visionModel', settings.visionModel)
     return true
   })
   

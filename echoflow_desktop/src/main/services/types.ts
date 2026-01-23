@@ -12,5 +12,10 @@ export interface StoreSchema {
   privacyMode: boolean
   appBlacklist: string[]
   domainBlacklist: string[]
+  // 用户可配置的 LLM 设置
+  llmApiKey: string
+  llmBaseUrl: string
+  llmModel: string
+  visionModel: string
 }
 

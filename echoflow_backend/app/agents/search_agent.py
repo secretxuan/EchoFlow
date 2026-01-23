@@ -472,8 +472,14 @@ class SearchAgent:
         event_count: int,
         is_synthesized: bool = False
     ):
-        """流式生成最终答案"""
+        """
+        流式生成最终答案 - 模拟真正的打字机效果
+        
+        由于代理服务返回的 chunk 可能很大（不是逐字符的），
+        我们在这里做二次拆分，模拟真正的流式输出。
+        """
         import time
+        import asyncio
         
         llm = self.llm_factory.get_provider()
         
@@ -525,23 +531,52 @@ class SearchAgent:
             )
         ]
         
-        try:
-            async for chunk in llm.generate_text_stream(messages, temperature=0.5, max_tokens=2000):
+        # 模拟流式的配置
+        SIMULATE_STREAM = True  # 是否模拟逐字流式
+        CHARS_PER_CHUNK = 3     # 每次发送的字符数（中文3字符约等于一个词）
+        DELAY_MS = 15           # 每个小块之间的延迟（毫秒）
+        
+        async def simulate_typing(text: str):
+            """模拟打字机效果，将大块文本拆分成小块逐个发送"""
+            for i in range(0, len(text), CHARS_PER_CHUNK):
+                chunk = text[i:i + CHARS_PER_CHUNK]
                 yield {
                     "type": "answer",
                     "content": chunk,
                     "timestamp": time.time()
                 }
+                await asyncio.sleep(DELAY_MS / 1000)  # 转换为秒
+        
+        try:
+            total_chunks = 0
+            async for chunk in llm.generate_text_stream(messages, temperature=0.5, max_tokens=2000):
+                if not chunk:
+                    continue
+                    
+                if SIMULATE_STREAM and len(chunk) > CHARS_PER_CHUNK:
+                    # 大块文本需要拆分
+                    async for small_chunk in simulate_typing(chunk):
+                        total_chunks += 1
+                        yield small_chunk
+                else:
+                    # 小块直接发送
+                    total_chunks += 1
+                    yield {
+                        "type": "answer",
+                        "content": chunk,
+                        "timestamp": time.time()
+                    }
+                    await asyncio.sleep(0)
+                    
+            print(f"[SearchAgent] Stream complete: {total_chunks} chunks sent to client")
+            
         except Exception as e:
             print(f"[SearchAgent] Stream generation failed: {e}")
-            # 降级到非流式
+            # 降级到非流式，但仍然模拟流式输出
             try:
                 response = await llm.generate_text(messages, temperature=0.5, max_tokens=2000)
-                yield {
-                    "type": "answer",
-                    "content": response.content,
-                    "timestamp": time.time()
-                }
+                async for small_chunk in simulate_typing(response.content):
+                    yield small_chunk
             except Exception as e2:
                 print(f"[SearchAgent] Fallback generation also failed: {e2}")
                 yield {

@@ -9,7 +9,7 @@ from uuid import UUID
 from celery import shared_task
 
 from app.worker.celery_app import celery_app
-from app.infrastructure.database import async_session_maker
+from app.infrastructure.database import get_async_session_context
 from app.infrastructure.repositories import EventRepository, ReportRepository, UserRepository, OTPRepository
 from app.infrastructure.llm import LLMProviderFactory
 from app.infrastructure.storage import MinIOStorage
@@ -17,13 +17,14 @@ from app.agents import DailyReportGenerator
 
 
 def run_async(coro):
-    """运行异步函数的辅助函数"""
+    """运行异步函数的辅助函数 - 每次创建新的事件循环"""
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
         return loop.run_until_complete(coro)
     finally:
         loop.close()
+        asyncio.set_event_loop(None)
 
 
 @celery_app.task(bind=True, name="app.worker.tasks.process_embedding")
@@ -34,7 +35,7 @@ def process_embedding(self, event_id: str):
     优先使用 AI 生成的摘要，因为它更有语义价值
     """
     async def _process():
-        async with async_session_maker() as session:
+        async with get_async_session_context() as session:
             event_repo = EventRepository(session)
             llm_factory = LLMProviderFactory()
             
@@ -112,7 +113,7 @@ def generate_daily_report(
     为单个用户生成日报
     """
     async def _generate():
-        async with async_session_maker() as session:
+        async with get_async_session_context() as session:
             event_repo = EventRepository(session)
             report_repo = ReportRepository(session)
             llm_factory = LLMProviderFactory()
@@ -154,7 +155,7 @@ def generate_all_daily_reports():
     定时任务调用
     """
     async def _generate_all():
-        async with async_session_maker() as session:
+        async with get_async_session_context() as session:
             from sqlalchemy import select
             from app.domain.models import User
             
@@ -179,7 +180,7 @@ def cleanup_expired_otp():
     清理过期的 OTP 验证码
     """
     async def _cleanup():
-        async with async_session_maker() as session:
+        async with get_async_session_context() as session:
             otp_repo = OTPRepository(session)
             deleted_count = await otp_repo.delete_expired()
             await session.commit()

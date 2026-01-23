@@ -168,7 +168,7 @@ export default function TimelinePage() {
         <>
           {/* 主视图 */}
           <Card className="relative overflow-hidden">
-            <div className="aspect-video bg-black rounded-xl overflow-hidden relative">
+            <div className="relative bg-black rounded-xl overflow-hidden" style={{ height: 'calc(100vh - 380px)', minHeight: '400px' }}>
               <AnimatePresence mode="wait">
                 <motion.img
                   key={currentIndex}

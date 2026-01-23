@@ -241,8 +241,8 @@ class SearchResponse(BaseModel):
 class AskQuestion(BaseModel):
     """AI 问答请求"""
     question: str = Field(min_length=1, max_length=1000)
+    session_id: Optional[UUID] = None  # 会话ID，不传则创建新会话
     context_event_id: Optional[UUID] = None  # 可选：关于特定帧的问题
-    include_history: bool = True  # 是否包含历史上下文
 
 
 class AskResponse(BaseModel):
@@ -250,7 +250,56 @@ class AskResponse(BaseModel):
     question: str
     answer: str
     related_events: List[EventResponse]
+    session_id: UUID
     confidence: Optional[float] = None
+
+
+# ===== 聊天会话相关 =====
+
+class ChatMessageResponse(BaseModel):
+    """聊天消息响应"""
+    model_config = ConfigDict(from_attributes=True)
+    
+    id: UUID
+    role: str
+    content: str
+    extra_data: Optional[dict] = None
+    created_at: datetime
+
+
+class ChatSessionResponse(BaseModel):
+    """聊天会话响应"""
+    model_config = ConfigDict(from_attributes=True)
+    
+    id: UUID
+    title: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    message_count: Optional[int] = None
+
+
+class ChatSessionDetail(BaseModel):
+    """聊天会话详情（包含消息）"""
+    model_config = ConfigDict(from_attributes=True)
+    
+    id: UUID
+    title: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    messages: List[ChatMessageResponse]
+
+
+class ChatSessionListResponse(BaseModel):
+    """会话列表响应"""
+    total: int
+    items: List[ChatSessionResponse]
+
+
+class UpdateSessionTitle(BaseModel):
+    """更新会话标题"""
+    title: str = Field(min_length=1, max_length=200)
 
 
 # ===== 设置相关 =====

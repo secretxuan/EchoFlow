@@ -166,7 +166,7 @@ export default function HomePage() {
       </motion.div>
       
       {/* 统计卡片网格 */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -203,9 +203,9 @@ export default function HomePage() {
           <Card hover onClick={() => navigate('/reports')}>
             <FileText className="w-8 h-8 text-warning mb-3" />
             <p className="text-3xl font-bold text-text-primary">
-              {todayReport?.key_achievements?.length || 0}
+              {summary?.active_hours ? `${summary.active_hours.toFixed(1)}h` : '0h'}
             </p>
-            <p className="text-text-secondary">关键成就</p>
+            <p className="text-text-secondary">活跃时长</p>
           </Card>
         </motion.div>
         

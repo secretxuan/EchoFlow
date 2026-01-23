@@ -11,6 +11,10 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from pgvector.sqlalchemy import Vector
 
 from app.infrastructure.database import Base
+from app.core.config import settings
+
+# 从配置读取 embedding 维度
+EMBEDDING_DIM = settings.EMBEDDING_DIMENSION
 
 
 class User(Base):
@@ -112,8 +116,8 @@ class Event(Base):
     # 活动分类 (AI 推断)
     activity_type: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)  # coding, meeting, browsing, etc.
     
-    # 向量嵌入 (768 维，Gemini text-embedding-004；如用 OpenAI 则为 1536)
-    embedding: Mapped[Optional[List[float]]] = mapped_column(Vector(768), nullable=True)
+    # 向量嵌入 (维度从配置读取，默认 768)
+    embedding: Mapped[Optional[List[float]]] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
     
     # 元数据
     event_metadata: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
@@ -212,6 +216,91 @@ class OTPCode(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), 
         default=datetime.utcnow
+    )
+
+
+class ChatSession(Base):
+    """聊天会话模型"""
+    __tablename__ = "chat_sessions"
+    
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), 
+        primary_key=True, 
+        default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), 
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+    
+    # 会话标题（自动生成或用户自定义）
+    title: Mapped[str] = mapped_column(String(200), default="新对话")
+    
+    # 会话状态
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    
+    # 时间戳
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), 
+        default=datetime.utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), 
+        default=datetime.utcnow, 
+        onupdate=datetime.utcnow
+    )
+    
+    # 关系
+    messages: Mapped[List["ChatMessage"]] = relationship(
+        "ChatMessage", 
+        back_populates="session", 
+        lazy="dynamic",
+        cascade="all, delete-orphan"
+    )
+    
+    __table_args__ = (
+        Index("idx_chat_sessions_user_updated", "user_id", "updated_at"),
+    )
+
+
+class ChatMessage(Base):
+    """聊天消息模型"""
+    __tablename__ = "chat_messages"
+    
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), 
+        primary_key=True, 
+        default=uuid.uuid4
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), 
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+    
+    # 消息类型: user / assistant / system
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    
+    # 消息内容
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    
+    # 额外数据（思考步骤、相关事件ID等）
+    extra_data: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    
+    # 时间戳
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), 
+        default=datetime.utcnow
+    )
+    
+    # 关系
+    session: Mapped["ChatSession"] = relationship("ChatSession", back_populates="messages")
+    
+    __table_args__ = (
+        Index("idx_chat_messages_session_created", "session_id", "created_at"),
     )
 
 

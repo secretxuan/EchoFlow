@@ -12,6 +12,10 @@ interface Status {
 interface Settings {
   apiBaseUrl: string
   captureInterval: number
+  llmApiKey: string
+  llmBaseUrl: string
+  llmModel: string
+  visionModel: string
 }
 
 interface TimelineFrame {
@@ -204,13 +208,25 @@ const Icons = {
       <path d="M19 5l.5 1.5L21 7l-1.5.5L19 9l-.5-1.5L17 7l1.5-.5L19 5z"/>
     </svg>
   ),
+  Eye: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+  ),
+  EyeOff: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
+      <line x1="1" y1="1" x2="23" y2="23"/>
+    </svg>
+  ),
 }
 
 // ===== 主应用组件 =====
 function App() {
   const [status, setStatus] = useState<Status>({ isRecording: false, privacyMode: false, isLoggedIn: false })
   const [currentPage, setCurrentPage] = useState<Page>('home')
-  const [settings, setSettings] = useState<Settings>({ apiBaseUrl: 'http://localhost/api/v1', captureInterval: 5000 })
+  const [settings, setSettings] = useState<Settings>({ apiBaseUrl: 'http://localhost/api/v1', captureInterval: 5000, llmApiKey: '', llmBaseUrl: '', llmModel: '', visionModel: '' })
   
   // 登录状态
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
@@ -379,10 +395,7 @@ function App() {
           </div>
 
           <div className="auth-footer">
-            <button className="settings-link" onClick={() => setCurrentPage('settings')}>
-              <Icons.Settings />
-              服务器: {settings.apiBaseUrl}
-            </button>
+            <p className="auth-hint">登录后开始智能记录你的屏幕活动</p>
           </div>
         </div>
       </div>
@@ -1281,6 +1294,8 @@ function ReportsPage() {
 function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSettingsChange: () => void }) {
   const [localSettings, setLocalSettings] = useState(settings)
   const [saving, setSaving] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [showApiKey, setShowApiKey] = useState(false)
 
   useEffect(() => {
     setLocalSettings(settings)
@@ -1298,9 +1313,8 @@ function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSe
     }
   }
 
-  const handleReset = async () => {
-    const defaultUrl = await window.electronAPI.resetApiUrl()
-    setLocalSettings(prev => ({ ...prev, apiBaseUrl: defaultUrl }))
+  const handleResetLLM = () => {
+    setLocalSettings(prev => ({ ...prev, llmApiKey: '', llmBaseUrl: '', llmModel: '', visionModel: '' }))
   }
 
   return (
@@ -1310,19 +1324,7 @@ function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSe
       </header>
 
       <div className="settings-content">
-        <div className="setting-group">
-          <label>API 服务器地址</label>
-          <div className="setting-input-row">
-            <input
-              type="text"
-              value={localSettings.apiBaseUrl}
-              onChange={(e) => setLocalSettings(prev => ({ ...prev, apiBaseUrl: e.target.value }))}
-            />
-            <button className="btn-secondary" onClick={handleReset}>重置</button>
-          </div>
-          <span className="setting-hint">Docker 部署后使用 http://localhost/api/v1</span>
-        </div>
-
+        {/* 截图间隔设置 */}
         <div className="setting-group">
           <label>截图间隔</label>
           <div className="setting-options">
@@ -1341,7 +1343,96 @@ function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSe
               </button>
             ))}
           </div>
+          <span className="setting-hint">更短的间隔会捕获更多细节，但占用更多存储空间</span>
         </div>
+
+        {/* AI 模型配置区 */}
+        <div className="setting-section">
+          <div className="setting-section-header">
+            <h2>AI 模型配置</h2>
+            <button className="btn-text" onClick={handleResetLLM}>重置为默认</button>
+          </div>
+          <span className="setting-section-hint">配置你自己的 LLM 服务，留空则使用服务端默认配置</span>
+
+          {/* API Key */}
+          <div className="setting-group">
+            <label>API Key</label>
+            <div className="setting-input-row">
+              <input
+                type={showApiKey ? 'text' : 'password'}
+                value={localSettings.llmApiKey}
+                onChange={(e) => setLocalSettings(prev => ({ ...prev, llmApiKey: e.target.value }))}
+                placeholder="sk-xxxx 或留空使用默认"
+              />
+              <button className="btn-icon" onClick={() => setShowApiKey(!showApiKey)}>
+                {showApiKey ? <Icons.EyeOff /> : <Icons.Eye />}
+              </button>
+            </div>
+          </div>
+
+          {/* Base URL */}
+          <div className="setting-group">
+            <label>API Base URL</label>
+            <div className="setting-input-row">
+              <input
+                type="text"
+                value={localSettings.llmBaseUrl}
+                onChange={(e) => setLocalSettings(prev => ({ ...prev, llmBaseUrl: e.target.value }))}
+                placeholder="如 https://api.openai.com/v1"
+              />
+            </div>
+            <span className="setting-hint">OpenAI 兼容接口地址，支持各类代理和第三方服务</span>
+          </div>
+
+          {/* 模型名称 */}
+          <div className="setting-group">
+            <label>对话模型</label>
+            <div className="setting-input-row">
+              <input
+                type="text"
+                value={localSettings.llmModel}
+                onChange={(e) => setLocalSettings(prev => ({ ...prev, llmModel: e.target.value }))}
+                placeholder="如 gpt-4o-mini、gemini-2.0-flash"
+              />
+            </div>
+            <span className="setting-hint">用于搜索问答和日报生成</span>
+          </div>
+
+          {/* 视觉模型 */}
+          <div className="setting-group">
+            <label>图片分析模型</label>
+            <div className="setting-input-row">
+              <input
+                type="text"
+                value={localSettings.visionModel}
+                onChange={(e) => setLocalSettings(prev => ({ ...prev, visionModel: e.target.value }))}
+                placeholder="如 gpt-4o、gemini-2.0-flash"
+              />
+            </div>
+            <span className="setting-hint">用于分析截图内容，需支持多模态/视觉功能</span>
+          </div>
+        </div>
+
+        {/* 高级设置折叠区 */}
+        <div className="setting-group">
+          <button className="btn-link" onClick={() => setShowAdvanced(!showAdvanced)}>
+            {showAdvanced ? '隐藏高级设置 ▲' : '显示高级设置 ▼'}
+          </button>
+        </div>
+
+        {showAdvanced && (
+          <div className="setting-group advanced">
+            <label>后端 API 地址</label>
+            <div className="setting-input-row">
+              <input
+                type="text"
+                value={localSettings.apiBaseUrl}
+                onChange={(e) => setLocalSettings(prev => ({ ...prev, apiBaseUrl: e.target.value }))}
+              />
+            </div>
+            <span className="setting-hint">仅在自托管部署时需要修改，默认 http://localhost/api/v1</span>
+          </div>
+        )}
 
         <button className="btn-primary save-btn" onClick={handleSave} disabled={saving}>
           {saving ? <div className="spinner small" /> : <Icons.Check />}

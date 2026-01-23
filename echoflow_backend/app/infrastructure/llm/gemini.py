@@ -235,7 +235,7 @@ class GeminiProvider(BaseLLMProvider):
         temperature: float,
         max_tokens: int
     ) -> AsyncIterator[str]:
-        """使用代理服务流式生成文本"""
+        """使用代理服务流式生成文本 - 真正的流式实现"""
         try:
             payload = {
                 "model": model,
@@ -245,25 +245,79 @@ class GeminiProvider(BaseLLMProvider):
                 "stream": True
             }
             
+            print(f"[GeminiProvider] Starting stream request: model={model}")
+            
             async with self._client.stream("POST", "/chat/completions", json=payload) as response:
                 response.raise_for_status()
                 
-                async for line in response.aiter_lines():
-                    if line.startswith("data: "):
-                        data_str = line[6:]
+                buffer = ""
+                chunk_count = 0
+                
+                # 使用 aiter_bytes 获得更细粒度的流式数据
+                async for raw_chunk in response.aiter_bytes():
+                    buffer += raw_chunk.decode('utf-8', errors='ignore')
+                    
+                    # 按行分割处理
+                    while '\n' in buffer:
+                        line, buffer = buffer.split('\n', 1)
+                        line = line.strip()
+                        
+                        if not line:
+                            continue
+                        
+                        # 处理 SSE 格式: data:{...} 或 data: {...}
+                        data_str = None
+                        if line.startswith("data:"):
+                            data_str = line[5:].strip()
+                        elif line.startswith("data "):
+                            data_str = line[5:].strip()
+                            
+                        if not data_str:
+                            continue
+                            
                         if data_str == "[DONE]":
-                            break
+                            print(f"[GeminiProvider] Stream complete, total chunks: {chunk_count}")
+                            return
+                        
                         try:
                             data = json.loads(data_str)
                             if "choices" in data and len(data["choices"]) > 0:
                                 delta = data["choices"][0].get("delta", {})
                                 content = delta.get("content", "")
                                 if content:
+                                    chunk_count += 1
+                                    # 调试：显示前几个 chunk
+                                    if chunk_count <= 3:
+                                        print(f"[GeminiProvider] Chunk {chunk_count}: {repr(content[:50])}")
                                     yield content
-                        except json.JSONDecodeError:
+                        except json.JSONDecodeError as e:
+                            # 忽略无法解析的行
                             continue
+                
+                # 处理剩余 buffer
+                if buffer.strip():
+                    line = buffer.strip()
+                    if line.startswith("data:"):
+                        data_str = line[5:].strip()
+                        if data_str and data_str != "[DONE]":
+                            try:
+                                data = json.loads(data_str)
+                                if "choices" in data and len(data["choices"]) > 0:
+                                    delta = data["choices"][0].get("delta", {})
+                                    content = delta.get("content", "")
+                                    if content:
+                                        yield content
+                            except json.JSONDecodeError:
+                                pass
+                
+                print(f"[GeminiProvider] Stream ended, total chunks: {chunk_count}")
                             
+        except httpx.HTTPStatusError as e:
+            error_text = e.response.text[:500] if e.response.text else "No error text"
+            print(f"[GeminiProvider] Stream HTTP Error {e.response.status_code}: {error_text}")
+            raise LLMProviderException(provider="gemini", message=f"HTTP {e.response.status_code}: {error_text}")
         except Exception as e:
+            print(f"[GeminiProvider] Stream error: {type(e).__name__}: {e}")
             raise LLMProviderException(provider="gemini", message=str(e))
     
     async def _generate_text_stream_native(
