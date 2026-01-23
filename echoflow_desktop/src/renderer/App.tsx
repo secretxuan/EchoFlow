@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import './styles.css'
 
 // ===== 类型定义 =====
@@ -218,6 +218,24 @@ const Icons = {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
       <line x1="1" y1="1" x2="23" y2="23"/>
+    </svg>
+  ),
+  Plus: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <line x1="12" y1="5" x2="12" y2="19"/>
+      <line x1="5" y1="12" x2="19" y2="12"/>
+    </svg>
+  ),
+  MessageSquare: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+    </svg>
+  ),
+  Image: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+      <circle cx="8.5" cy="8.5" r="1.5"/>
+      <polyline points="21 15 16 10 5 21"/>
     </svg>
   ),
 }
@@ -784,40 +802,151 @@ interface ThoughtStep {
   timestamp: number
 }
 
+// 聊天消息类型
+interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  events?: SearchResult[]
+  isStreaming?: boolean
+  thoughtSteps?: ThoughtStep[]
+}
+
+// 会话类型
+interface ChatSession {
+  id: string
+  title: string
+  message_count: number
+  updated_at: string
+}
+
 function SearchPage() {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SearchResult[]>([])
+  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loading, setLoading] = useState(false)
   const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [hasSearched, setHasSearched] = useState(false)
-  const [aiAnswer, setAiAnswer] = useState<string>('')
-  const [thoughts, setThoughts] = useState<ThoughtStep[]>([])
-  const [isStreaming, setIsStreaming] = useState(false)
+  const [currentThought, setCurrentThought] = useState<string>('')
+  
+  // 会话管理
+  const [sessions, setSessions] = useState<ChatSession[]>([])
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
+  const [showSidebar, setShowSidebar] = useState(true)
+  const [loadingSessions, setLoadingSessions] = useState(true)
+  
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+
+  // 加载会话列表
+  const loadSessions = useCallback(async () => {
+    try {
+      const data = await window.electronAPI.apiRequest({
+        method: 'GET',
+        endpoint: '/search/sessions'
+      })
+      setSessions(data.items || [])
+    } catch (e) {
+      console.error('[Search] Failed to load sessions:', e)
+    } finally {
+      setLoadingSessions(false)
+    }
+  }, [])
+
+  // 加载会话消息
+  const loadSessionMessages = useCallback(async (sessionId: string) => {
+    try {
+      const data = await window.electronAPI.apiRequest({
+        method: 'GET',
+        endpoint: `/search/sessions/${sessionId}`
+      })
+      
+      // 转换消息格式
+      const msgs: ChatMessage[] = data.messages.map((m: any) => ({
+        id: m.id,
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.content,
+        events: [],
+        thoughtSteps: []
+      }))
+      
+      setMessages(msgs)
+      setCurrentSessionId(sessionId)
+      setError(null)
+    } catch (e) {
+      console.error('[Search] Failed to load session:', e)
+    }
+  }, [])
+
+  // 创建新会话
+  const createNewSession = useCallback(() => {
+    setCurrentSessionId(null)
+    setMessages([])
+    setQuery('')
+    setError(null)
+  }, [])
+
+  // 删除会话
+  const deleteSession = useCallback(async (sessionId: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      await window.electronAPI.apiRequest({
+        method: 'DELETE',
+        endpoint: `/search/sessions/${sessionId}`
+      })
+      setSessions(prev => prev.filter(s => s.id !== sessionId))
+      if (currentSessionId === sessionId) {
+        setCurrentSessionId(null)
+        setMessages([])
+      }
+    } catch (e) {
+      console.error('[Search] Failed to delete session:', e)
+    }
+  }, [currentSessionId])
+
+  // 初始加载
+  useEffect(() => {
+    loadSessions()
+  }, [loadSessions])
+
+  // 自动滚动到底部
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, currentThought])
 
   const handleSearch = async () => {
-    if (!query.trim()) return
+    if (!query.trim() || loading) return
     
-    // 重置状态
+    const userMessage = query.trim()
+    const userMsgId = `user-${Date.now()}`
+    const assistantMsgId = `assistant-${Date.now()}`
+    
+    // 添加用户消息
+    setMessages(prev => [...prev, {
+      id: userMsgId,
+      role: 'user',
+      content: userMessage
+    }])
+    
+    // 添加空的助手消息
+    setMessages(prev => [...prev, {
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      isStreaming: true,
+      thoughtSteps: []
+    }])
+    
+    setQuery('')
     setLoading(true)
-    setIsStreaming(true)
     setError(null)
-    setAiAnswer('')
-    setThoughts([])
-    setHasSearched(true)
-    setResults([])
+    setCurrentThought('')
     
     try {
-      console.log('[Search] Starting stream search:', { question: query.trim() })
-      
-      // 获取 access token
       const settings = await window.electronAPI.getSettings()
       const statusData = await window.electronAPI.getStatus()
       
       if (!statusData.accessToken) {
         setError('未登录，请先登录')
         setLoading(false)
-        setIsStreaming(false)
         return
       }
       
@@ -828,7 +957,10 @@ function SearchPage() {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${statusData.accessToken}`
         },
-        body: JSON.stringify({ question: query.trim() })
+        body: JSON.stringify({
+          question: userMessage,
+          session_id: currentSessionId || undefined
+        })
       })
       
       if (!response.ok) {
@@ -839,45 +971,72 @@ function SearchPage() {
         throw new Error('Response body is null')
       }
       
-      // 处理 SSE 流
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+      let accumulatedContent = ''
+      const thoughtSteps: ThoughtStep[] = []
+      let newSessionId: string | null = null
+      let relatedEvents: SearchResult[] = []
       
       while (true) {
         const { done, value } = await reader.read()
+        if (done) break
         
-        if (done) {
-          console.log('[Search] Stream complete')
-          break
-        }
-        
-        // 解码数据块
         buffer += decoder.decode(value, { stream: true })
-        
-        // 按行分割
         const lines = buffer.split('\n')
-        buffer = lines.pop() || '' // 保留不完整的行
+        buffer = lines.pop() || ''
         
         for (const line of lines) {
-          if (line.trim() === '') continue
+          if (!line.startsWith('data: ')) continue
           
-          if (line.startsWith('data: ')) {
-            try {
-              const jsonStr = line.slice(6)
-              const message = JSON.parse(jsonStr)
-              
-              console.log('[Search] SSE message:', message)
-              
-              if (message.type === 'thought' || message.type === 'data') {
-                // 添加思考步骤
-                setThoughts(prev => [...prev, message])
-              } else if (message.type === 'answer') {
-                // 累积答案
-                setAiAnswer(prev => prev + message.content)
-              } else if (message.type === 'related_events') {
-                // 设置相关事件
-                const mappedResults: SearchResult[] = message.content.map((event: any, index: number) => ({
+          const dataStr = line.slice(6).trim()
+          if (!dataStr || dataStr === '[DONE]') continue
+          
+          try {
+            const data = JSON.parse(dataStr)
+            
+            switch (data.type) {
+              case 'thought':
+              case 'data':
+                const thoughtMsg = data.content?.message || ''
+                setCurrentThought(thoughtMsg)
+                
+                if (thoughtMsg) {
+                  const isComplete = thoughtMsg.startsWith('✓')
+                  const existingIdx = thoughtSteps.findIndex(s => s.step === data.step)
+                  
+                  if (existingIdx >= 0) {
+                    thoughtSteps[existingIdx] = { ...data, content: { ...data.content, isComplete } }
+                  } else {
+                    thoughtSteps.push({ ...data, content: { ...data.content, isComplete } })
+                  }
+                  
+                  setMessages(prev => {
+                    const newMsgs = [...prev]
+                    const lastMsg = newMsgs[newMsgs.length - 1]
+                    if (lastMsg && lastMsg.role === 'assistant') {
+                      lastMsg.thoughtSteps = [...thoughtSteps]
+                    }
+                    return newMsgs
+                  })
+                }
+                break
+                
+              case 'answer':
+                accumulatedContent += data.content || ''
+                setMessages(prev => {
+                  const newMsgs = [...prev]
+                  const lastMsg = newMsgs[newMsgs.length - 1]
+                  if (lastMsg && lastMsg.role === 'assistant') {
+                    lastMsg.content = accumulatedContent
+                  }
+                  return newMsgs
+                })
+                break
+                
+              case 'related_events':
+                relatedEvents = (data.content || []).map((event: any, index: number) => ({
                   id: event.id || `result-${index}`,
                   timestamp: event.timestamp || new Date().toISOString(),
                   screenshot_url: event.screenshot_url || '',
@@ -887,42 +1046,66 @@ function SearchPage() {
                   app_name: event.app_name || '未知应用',
                   ocr_summary: event.ocr_summary || event.ocr_text || ''
                 }))
-                setResults(mappedResults)
-              } else if (message.type === 'done') {
-                console.log('[Search] Stream done')
-              } else if (message.type === 'error') {
-                setError(message.content?.message || '搜索失败')
-              }
-            } catch (e) {
-              console.error('[Search] Failed to parse SSE message:', line, e)
+                setMessages(prev => {
+                  const newMsgs = [...prev]
+                  const lastMsg = newMsgs[newMsgs.length - 1]
+                  if (lastMsg && lastMsg.role === 'assistant') {
+                    lastMsg.events = relatedEvents
+                  }
+                  return newMsgs
+                })
+                break
+                
+              case 'done':
+                if (data.session_id) {
+                  newSessionId = data.session_id
+                  setCurrentSessionId(data.session_id)
+                }
+                setMessages(prev => {
+                  const newMsgs = [...prev]
+                  const lastMsg = newMsgs[newMsgs.length - 1]
+                  if (lastMsg && lastMsg.role === 'assistant') {
+                    lastMsg.isStreaming = false
+                  }
+                  return newMsgs
+                })
+                break
+                
+              case 'error':
+                setError(data.content?.message || '对话失败')
+                break
             }
+          } catch (e) {
+            console.warn('[Search] Failed to parse SSE:', dataStr)
           }
         }
       }
       
+      // 刷新会话列表
+      if (newSessionId) {
+        loadSessions()
+      }
+      
     } catch (e: any) {
       console.error('[Search] Stream error:', e)
-      
       let errorMsg = '搜索失败'
       if (e.message) {
         if (e.message.includes('fetch failed') || e.message.includes('ECONNREFUSED')) {
-          errorMsg = '无法连接服务器，请检查后端服务是否运行'
+          errorMsg = '无法连接服务器'
         } else if (e.message.includes('HTTP 401')) {
           errorMsg = '登录已过期，请重新登录'
           window.electronAPI.logout()
-        } else if (e.message.includes('HTTP 422')) {
-          errorMsg = '搜索参数错误，请尝试其他关键词'
-        } else if (e.message.includes('HTTP 500')) {
-          errorMsg = '服务器内部错误，请查看后端日志'
         } else {
           errorMsg = e.message
         }
       }
-      
       setError(errorMsg)
+      
+      // 移除失败的助手消息
+      setMessages(prev => prev.filter(m => m.id !== `assistant-${Date.now()}`))
     } finally {
       setLoading(false)
-      setIsStreaming(false)
+      setCurrentThought('')
     }
   }
 
@@ -930,190 +1113,188 @@ function SearchPage() {
     if (e.key === 'Enter' && !loading) handleSearch()
   }
 
-  return (
-    <div className="search-page">
-      <header className="page-header">
-        <h1>智能搜索</h1>
-      </header>
-
-      <div className="search-box">
-        <Icons.Search />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="搜索你的屏幕记录... 例如：上周的会议、写的代码、看的文章"
-        />
-        <button onClick={handleSearch} disabled={loading}>
-          {loading ? <div className="spinner small" /> : <Icons.Send />}
-        </button>
+  // 渲染思考步骤
+  const renderThoughtSteps = (steps: ThoughtStep[]) => {
+    if (!steps || steps.length === 0) return null
+    const completedSteps = steps.filter(s => s.content?.message?.startsWith('✓'))
+    
+    return (
+      <div className="thought-steps-inline">
+        {completedSteps.map((step, idx) => (
+          <div key={idx} className="thought-step-item">
+            <span className="thought-check">✓</span>
+            <span>{step.content?.message?.replace(/^✓\s*/, '')}</span>
+          </div>
+        ))}
       </div>
+    )
+  }
 
-      <div className="search-results">
+  return (
+    <div className="search-page-v2">
+      {/* 侧边栏 - 会话列表 */}
+      {showSidebar && (
+        <div className="search-sidebar">
+          <div className="sidebar-header">
+            <button className="btn-new-chat" onClick={createNewSession}>
+              <Icons.Plus /> 新对话
+            </button>
+          </div>
+          
+          <div className="sessions-list">
+            {loadingSessions ? (
+              <div className="sessions-loading">
+                <div className="spinner small" />
+              </div>
+            ) : sessions.length === 0 ? (
+              <div className="sessions-empty">暂无对话记录</div>
+            ) : (
+              sessions.map(session => (
+                <div
+                  key={session.id}
+                  className={`session-item ${currentSessionId === session.id ? 'active' : ''}`}
+                  onClick={() => loadSessionMessages(session.id)}
+                >
+                  <Icons.MessageSquare />
+                  <div className="session-info">
+                    <span className="session-title">{session.title}</span>
+                    <span className="session-count">{session.message_count} 条消息</span>
+                  </div>
+                  <button
+                    className="session-delete"
+                    onClick={(e) => deleteSession(session.id, e)}
+                  >
+                    <Icons.Trash />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+      
+      {/* 主内容区 */}
+      <div className="search-main">
+        {/* 标题栏 */}
+        <header className="search-header">
+          <button className="btn-toggle-sidebar" onClick={() => setShowSidebar(!showSidebar)}>
+            {showSidebar ? <Icons.ChevronLeft /> : <Icons.ChevronRight />}
+          </button>
+          <div className="header-title">
+            <h1>智能搜索</h1>
+            <span>多轮对话，智能检索你的屏幕记忆</span>
+          </div>
+        </header>
+        
+        {/* 消息区域 */}
+        <div className="messages-container">
+          {messages.length === 0 ? (
+            <div className="empty-state">
+              <Icons.Sparkles />
+              <h3>开始对话</h3>
+              <p>我可以帮你搜索屏幕历史，也可以和你闲聊</p>
+              <div className="suggestions">
+                {['昨天我做了什么？', '找找关于前端的内容', '你好，介绍一下自己'].map(s => (
+                  <button key={s} className="suggestion-btn" onClick={() => setQuery(s)}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="messages-list">
+              {messages.map(msg => (
+                <div key={msg.id} className={`message ${msg.role}`}>
+                  <div className="message-bubble">
+                    {/* 思考步骤 */}
+                    {msg.role === 'assistant' && renderThoughtSteps(msg.thoughtSteps || [])}
+                    
+                    {/* 当前思考状态 */}
+                    {msg.isStreaming && !msg.content && currentThought && (
+                      <div className="thinking-indicator">
+                        <div className="spinner small" />
+                        <span>{currentThought}</span>
+                      </div>
+                    )}
+                    
+                    {/* 消息内容 */}
+                    {msg.content && (
+                      <p className="message-content">
+                        {msg.content}
+                        {msg.isStreaming && <span className="cursor">|</span>}
+                      </p>
+                    )}
+                    
+                    {/* 相关截图 */}
+                    {msg.events && msg.events.length > 0 && (
+                      <div className="related-events">
+                        <div className="events-header">
+                          <Icons.Image /> 相关记录 ({msg.events.length})
+                        </div>
+                        <div className="events-grid">
+                          {msg.events.slice(0, 5).map(event => (
+                            <div
+                              key={event.id}
+                              className="event-card"
+                              onClick={() => setSelectedResult(event)}
+                            >
+                              {event.thumbnail_url ? (
+                                <img src={event.thumbnail_url} alt="" />
+                              ) : (
+                                <div className="no-image">无图片</div>
+                              )}
+                              <span className="event-time">
+                                {new Date(event.timestamp).toLocaleString('zh-CN')}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+              
+              {/* 加载中 */}
+              {loading && messages[messages.length - 1]?.role === 'user' && (
+                <div className="message assistant">
+                  <div className="message-bubble">
+                    <div className="thinking-indicator">
+                      <div className="spinner small" />
+                      <span>{currentThought || '正在思考...'}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+              
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+        
         {/* 错误提示 */}
         {error && (
-          <div className="error-state">
+          <div className="error-banner">
             <Icons.Alert />
-            <p>{error}</p>
-            <button className="btn-secondary" onClick={() => setError(null)}>关闭</button>
+            <span>{error}</span>
+            <button onClick={() => setError(null)}>×</button>
           </div>
         )}
         
-        {/* 初始状态 */}
-        {!hasSearched && !error && (
-          <div className="empty-state">
-            <Icons.Sparkles />
-            <p>输入关键词搜索你的屏幕记录</p>
-            <span>支持自然语言，如"我今天做了什么"、"昨天看的那个视频"</span>
+        {/* 输入区域 */}
+        <div className="input-container">
+          <div className="input-box">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="和我对话，或者问我关于屏幕历史的问题..."
+            />
+            <button onClick={handleSearch} disabled={!query.trim() || loading}>
+              {loading ? <div className="spinner small" /> : <Icons.Send />}
+            </button>
           </div>
-        )}
-        
-        {/* 思考步骤卡片 */}
-        {thoughts.length > 0 && (
-          <div className="thoughts-container">
-            {thoughts.map((thought, index) => (
-              <div key={index} className={`thought-card ${thought.type}`}>
-                {thought.step === 'intent_analysis' && thought.content.message && (
-                  <div className="thought-item">
-                    <div className="thought-icon">
-                      {thought.content.message.includes('✓') ? '✓' : '💭'}
-                    </div>
-                    <div className="thought-content">
-                      <div className="thought-title">{thought.content.message}</div>
-                      {thought.content.query_type && (
-                        <div className="thought-detail">
-                          <span>类型: {thought.content.query_type}</span>
-                          {thought.content.requires_full_scan !== undefined && (
-                            <span> • {thought.content.requires_full_scan ? '全量检索' : '关键词检索'}</span>
-                          )}
-                        </div>
-                      )}
-                      {thought.content.keywords && thought.content.keywords.length > 0 && (
-                        <div className="thought-detail">
-                          关键词: {thought.content.keywords.join(', ')}
-                        </div>
-                      )}
-                      {thought.content.reasoning && (
-                        <div className="thought-reasoning">{thought.content.reasoning}</div>
-                      )}
-                    </div>
-                  </div>
-                )}
-                
-                {thought.step === 'strategy' && (
-                  <div className="thought-item">
-                    <div className="thought-icon">
-                      {thought.content.message?.includes('✓') ? '✓' : '🎯'}
-                    </div>
-                    <div className="thought-content">
-                      <div className="thought-title">{thought.content.message}</div>
-                      {thought.content.mode && (
-                        <div className="thought-detail">
-                          <span>模式: {thought.content.mode}</span>
-                          <span> • 限制: {thought.content.limit} 条</span>
-                        </div>
-                      )}
-                      {thought.content.reasoning && (
-                        <div className="thought-reasoning">{thought.content.reasoning}</div>
-                      )}
-                    </div>
-                  </div>
-                )}
-                
-                {thought.step === 'retrieval' && thought.type === 'data' && (
-                  <div className="thought-item">
-                    <div className="thought-icon">
-                      {thought.content.message?.includes('✓') ? '✓' : '🔍'}
-                    </div>
-                    <div className="thought-content">
-                      <div className="thought-title">{thought.content.message}</div>
-                      <div className="thought-stats">
-                        {thought.content.found_total !== undefined && (
-                          <span>检索: {thought.content.found_total} 条</span>
-                        )}
-                        {thought.content.unique_count !== undefined && (
-                          <span> • 去重: {thought.content.unique_count} 条</span>
-                        )}
-                        {thought.content.final_count !== undefined && (
-                          <span> • 最终: {thought.content.final_count} 条</span>
-                        )}
-                      </div>
-                      {thought.content.time_range && (
-                        <div className="thought-detail">
-                          时间: {thought.content.time_range.start} ~ {thought.content.time_range.end}
-                        </div>
-                      )}
-                      {thought.content.top_apps && thought.content.top_apps.length > 0 && (
-                        <div className="thought-detail">
-                          应用: {thought.content.top_apps.map((a: any) => `${a.app}(${a.count})`).join(', ')}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-                
-                {thought.step === 'generation' && (
-                  <div className="thought-item">
-                    <div className="thought-icon">🤔</div>
-                    <div className="thought-content">
-                      <div className="thought-title">{thought.content.message}</div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-        
-        {/* AI 回答 */}
-        {aiAnswer && (
-          <div className="ai-answer-card">
-            <div className="ai-answer-header">
-              <Icons.Sparkles />
-              <span>AI 回答</span>
-              {isStreaming && <span className="streaming-indicator">生成中...</span>}
-            </div>
-            <div className="ai-answer-content">
-              {aiAnswer}
-              {isStreaming && <span className="cursor">|</span>}
-            </div>
-          </div>
-        )}
-        
-        {/* 无结果 */}
-        {hasSearched && !aiAnswer && results.length === 0 && !loading && !error && thoughts.length === 0 && (
-          <div className="empty-state">
-            <Icons.Search />
-            <p>没有找到相关记录</p>
-            <span>尝试使用其他关键词，或检查是否已开启屏幕录制</span>
-          </div>
-        )}
-        
-        {/* 相关记录标题 */}
-        {results.length > 0 && (
-          <div className="related-events-header">
-            <h3>相关屏幕记录 ({results.length})</h3>
-          </div>
-        )}
-
-        <div className="results-grid">
-          {results.map((result) => (
-            <div key={result.id} className="result-card" onClick={() => setSelectedResult(result)}>
-              {result.thumbnail_url || result.screenshot_url ? (
-                <img src={result.thumbnail_url || result.screenshot_url} alt="" onError={(e) => {
-                  (e.target as HTMLImageElement).style.display = 'none'
-                }} />
-              ) : (
-                <div className="no-image">无图片</div>
-              )}
-              <div className="result-info">
-                <span className="result-time">{new Date(result.timestamp).toLocaleString('zh-CN')}</span>
-                <span className="result-app">{result.app_name || '未知应用'}</span>
-                {result.ocr_summary && <p className="result-summary">{result.ocr_summary.substring(0, 100)}{result.ocr_summary.length > 100 ? '...' : ''}</p>}
-              </div>
-            </div>
-          ))}
         </div>
       </div>
 

@@ -78,7 +78,7 @@ export default function SearchPage() {
         id: m.id,
         type: m.role === 'user' ? 'user' : 'assistant',
         content: m.content,
-        events: m.metadata?.related_event_ids ? [] : undefined, // 可以后续加载事件详情
+        events: m.extra_data?.related_event_ids ? [] : undefined, // 可以后续加载事件详情
         thoughtSteps: []
       }))
       
