@@ -36,14 +36,18 @@ class SearchService:
         语义搜索
         尝试使用向量相似度搜索，如果不可用则降级为关键词搜索
         """
+        print(f"[SearchService] semantic_search called: user={user_id}, query='{query}', top_k={top_k}")
         search_results = []
+        search_method = "none"
         
+        # Step 1: 尝试向量搜索
         try:
-            # 尝试使用 embedding 进行语义搜索
+            print(f"[SearchService] Attempting vector search...")
             embedding_provider = self.llm_factory.get_embedding_provider()
             query_embedding = await embedding_provider.generate_embedding(query)
             
-            # 执行向量搜索
+            print(f"[SearchService] Embedding generated, dimension: {len(query_embedding.embedding)}")
+            
             results = await self.event_repo.vector_search(
                 user_id=user_id,
                 query_vector=query_embedding.embedding,
@@ -52,7 +56,9 @@ class SearchService:
                 end_time=end_time
             )
             
-            # 转换结果
+            print(f"[SearchService] Vector search returned {len(results)} results")
+            search_method = "vector"
+            
             for event, score in results:
                 search_results.append(SearchResult(
                     event=EventResponse.model_validate(event),
@@ -60,21 +66,35 @@ class SearchService:
                     highlight=self._generate_highlight(event, query)
                 ))
         except Exception as e:
-            # Embedding 不可用，使用关键词搜索降级
-            print(f"Semantic search failed, falling back to keyword search: {e}")
-            results = await self._keyword_search(
-                user_id=user_id,
-                query=query,
-                start_time=start_time,
-                end_time=end_time,
-                limit=top_k
-            )
-            for event in results:
-                search_results.append(SearchResult(
-                    event=EventResponse.model_validate(event),
-                    score=1.0,  # 关键词匹配默认分数
-                    highlight=self._generate_highlight(event, query)
-                ))
+            print(f"[SearchService] Vector search FAILED: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
+        
+        # Step 2: 如果向量搜索失败或无结果，尝试关键词搜索
+        if not search_results:
+            try:
+                print(f"[SearchService] Trying keyword search...")
+                results = await self._keyword_search(
+                    user_id=user_id,
+                    query=query,
+                    start_time=start_time,
+                    end_time=end_time,
+                    limit=top_k
+                )
+                
+                print(f"[SearchService] Keyword search returned {len(results)} results")
+                search_method = "keyword" if results else search_method
+                
+                for event in results:
+                    search_results.append(SearchResult(
+                        event=EventResponse.model_validate(event),
+                        score=0.8,
+                        highlight=self._generate_highlight(event, query)
+                    ))
+            except Exception as e:
+                print(f"[SearchService] Keyword search FAILED: {type(e).__name__}: {e}")
+        
+        print(f"[SearchService] Returning {len(search_results)} results (method: {search_method})")
         
         return {
             "query": query,

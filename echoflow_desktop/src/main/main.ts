@@ -272,7 +272,8 @@ function setupIPC() {
     return {
       isRecording: store.get('isRecording'),
       privacyMode: store.get('privacyMode'),
-      isLoggedIn: !!store.get('accessToken')
+      isLoggedIn: !!store.get('accessToken'),
+      accessToken: store.get('accessToken') || ''  // 用于流式 API 调用
     }
   })
 

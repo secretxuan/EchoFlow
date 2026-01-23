@@ -51,7 +51,8 @@ class BaseLLMProvider(ILLMProvider):
     
     def get_embedding_model(self, model: Optional[str] = None) -> str:
         """获取实际使用的 Embedding 模型"""
-        return model or self.default_embedding_model
+        # 优先级: 参数 > self.model > 默认值
+        return model or self.model or self.default_embedding_model
     
     def _handle_error(self, error: Exception) -> None:
         """统一错误处理"""

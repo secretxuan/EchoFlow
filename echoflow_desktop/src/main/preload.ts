@@ -46,6 +46,7 @@ declare global {
         isRecording: boolean
         privacyMode: boolean
         isLoggedIn: boolean
+        accessToken?: string
       }>
       getSettings: () => Promise<any>
       saveSettings: (settings: any) => Promise<boolean>

@@ -44,19 +44,36 @@ async def semantic_search(
     语义搜索
     使用向量相似度搜索历史记录
     """
-    result = await search_service.semantic_search(
-        user_id=UUID(user_id),
-        query=data.query,
-        start_time=data.start_time,
-        end_time=data.end_time,
-        top_k=data.top_k
-    )
+    print(f"[Search API] POST /search - User: {user_id}, Query: '{data.query}', top_k: {data.top_k}")
     
-    return SearchResponse(
-        query=result["query"],
-        results=result["results"],
-        total=result["total"]
-    )
+    try:
+        result = await search_service.semantic_search(
+            user_id=UUID(user_id),
+            query=data.query,
+            start_time=data.start_time,
+            end_time=data.end_time,
+            top_k=data.top_k
+        )
+        
+        print(f"[Search API] Results: {result['total']} total, returning {len(result['results'])} results")
+        
+        response = SearchResponse(
+            query=result["query"],
+            results=result["results"],
+            total=result["total"]
+        )
+        
+        # 验证返回的数据结构
+        if result["results"]:
+            first_result = result["results"][0]
+            print(f"[Search API] First result structure: event_id={first_result.event.id if hasattr(first_result, 'event') else 'N/A'}, score={first_result.score if hasattr(first_result, 'score') else 'N/A'}")
+        
+        return response
+    except Exception as e:
+        print(f"[Search API] ERROR: {type(e).__name__}: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise
 
 
 @router.get("")
@@ -117,73 +134,65 @@ async def ask_question_stream(
     db: DBSession
 ):
     """
-    AI 问答（流式响应）
-    使用SearchAgent进行智能检索，流式生成回答
+    AI 问答（流式响应 - 增强版）
+    使用 SearchAgent.search_with_stream 进行智能检索，实时输出思考过程和答案
+    
+    SSE 消息格式:
+    - data: {"type":"thought","step":"intent_analysis","content":{...}}
+    - data: {"type":"data","step":"retrieval","content":{...}}
+    - data: {"type":"answer","content":"..."}
+    - data: {"type":"related_events","content":[...]}
+    - data: {"type":"done"}
     """
-    from app.interfaces.llm import LLMMessage
     import json
+    
+    # 自定义 JSON 编码器，处理 UUID 等特殊类型
+    class CustomEncoder(json.JSONEncoder):
+        def default(self, obj):
+            if isinstance(obj, UUID):
+                return str(obj)
+            if hasattr(obj, 'isoformat'):  # datetime
+                return obj.isoformat()
+            return super().default(obj)
     
     event_repo = EventRepository(db)
     llm_factory = LLMProviderFactory()
     search_agent = SearchAgent(event_repo=event_repo, llm_factory=llm_factory)
     
-    # 使用SearchAgent分析问题并检索（复用分析和检索逻辑）
-    analysis = await search_agent._analyze_question(data.question)
-    keywords = analysis.get("keywords", [data.question])
-    time_range = analysis.get("time_range")
-    
-    start_time, end_time = search_agent._parse_time_range(time_range)
-    
-    # 多关键词检索
-    all_events = await search_agent._multi_keyword_search(
-        user_id=UUID(user_id),
-        keywords=keywords,
-        start_time=start_time,
-        end_time=end_time,
-        top_k_per_keyword=5
-    )
-    
-    unique_events = search_agent._deduplicate_and_rank(all_events, keywords)[:10]
-    
-    # 构建上下文
-    context = search_agent._build_rich_context(unique_events)
-    
-    # 流式生成
-    llm = llm_factory.get_provider()
-    
-    messages = [
-        LLMMessage(
-            role="system",
-            content="""你是 EchoFlow 的智能助手，帮助用户回忆屏幕活动历史。
-基于提供的上下文回答问题。回答要简洁准确。如果信息不足，诚实说明。"""
-        ),
-        LLMMessage(
-            role="user",
-            content=f"""相关屏幕记录（共{len(unique_events)}条，通过关键词 {keywords} 检索）：
-
-{context}
-
----
-问题：{data.question}"""
-        )
-    ]
-    
     async def generate():
-        # 先发送检索信息
-        search_info = {
-            "type": "search_info",
-            "keywords": keywords,
-            "results_count": len(unique_events)
-        }
-        yield f"data: {json.dumps(search_info, ensure_ascii=False)}\n\n"
-        
-        # 流式生成回答
-        async for chunk in llm.generate_text_stream(messages):
-            yield f"data: {chunk}\n\n"
-        yield "data: [DONE]\n\n"
+        try:
+            # 使用增强版流式搜索
+            async for message in search_agent.search_with_stream(
+                user_id=UUID(user_id),
+                question=data.question,
+                top_k=20
+            ):
+                # 将消息转为 SSE 格式，使用自定义编码器
+                json_str = json.dumps(message, ensure_ascii=False, cls=CustomEncoder)
+                yield f"data: {json_str}\n\n"
+                
+        except Exception as e:
+            print(f"[Stream API] Error: {type(e).__name__}: {e}")
+            import traceback
+            traceback.print_exc()
+            
+            # 发送错误消息
+            error_msg = {
+                "type": "error",
+                "content": {"message": f"搜索失败: {str(e)}"},
+                "timestamp": __import__('time').time()
+            }
+            yield f"data: {json.dumps(error_msg, ensure_ascii=False)}\n\n"
+            yield "data: {\"type\":\"done\"}\n\n"
     
     return StreamingResponse(
         generate(),
-        media_type="text/event-stream"
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"  # 禁用 nginx 缓冲
+        }
     )
+
 

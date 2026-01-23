@@ -175,7 +175,7 @@ class DailyReportGenerator:
             )
         ]
         
-        response = await llm.generate_text(messages, max_tokens=500)
+        response = await llm.generate_text(messages, max_tokens=2000)
         return f"【{time_range}】\n{response.content}"
     
     async def _reduce_generate_final(
@@ -223,7 +223,7 @@ class DailyReportGenerator:
             )
         ]
         
-        response = await llm.generate_text(messages, max_tokens=2000)
+        response = await llm.generate_text(messages, max_tokens=8000)
         return response.content
     
     async def _parse_report_structure(
@@ -257,7 +257,7 @@ class DailyReportGenerator:
         ]
         
         try:
-            response = await llm.generate_text(messages, max_tokens=500)
+            response = await llm.generate_text(messages, max_tokens=2000)
             import json
             # 尝试提取 JSON
             content = response.content

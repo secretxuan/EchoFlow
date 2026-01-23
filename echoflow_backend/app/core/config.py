@@ -1,6 +1,11 @@
 """
 EchoFlow 配置管理
 支持通过环境变量自定义 LLM 提供商和其他配置
+
+自定义 base_url 使用说明：
+- 配置 LLM_BASE_URL 后，系统会自动使用 OpenAI 兼容模式
+- 适用于：vLLM, ollama, text-generation-webui, 企业代理服务等
+- LLM_PROVIDER 在使用自定义 base_url 时主要用于日志标识
 """
 from typing import Literal, Optional
 from pydantic import Field
@@ -43,20 +48,25 @@ class Settings(BaseSettings):
     MINIO_SECURE: bool = False
     MINIO_PUBLIC_URL: str = ""  # 外部访问 URL，如 http://localhost:9000，留空则使用 MINIO_ENDPOINT
     
-    # ===== LLM 配置 (可自定义) =====
-    LLM_PROVIDER: Literal["gemini", "openai", "claude"] = "gemini"
+    # ===== LLM 配置 (支持自定义 base_url) =====
+    # provider 可选: gemini / openai / claude / 或任意名字(用于日志)
+    # 当配置了 LLM_BASE_URL 时，系统自动使用 OpenAI 兼容模式
+    LLM_PROVIDER: str = "gemini"  # 改为 str 以支持任意 provider 名
     LLM_API_KEY: str = ""
-    LLM_MODEL: str = ""  # 留空则使用默认模型
-    LLM_BASE_URL: Optional[str] = None  # 可选，自定义 API 端点
+    LLM_MODEL: str = ""  # 必填（自定义服务）或留空（官方API用默认）
+    LLM_BASE_URL: Optional[str] = None  # 自定义 API 端点，如 http://your-server/v1
     LLM_TEMPERATURE: float = 0.7
-    LLM_MAX_TOKENS: int = 4096
+    LLM_MAX_TOKENS: int = 32000  # 现代模型支持大上下文
+    LLM_TIMEOUT: float = 180.0  # 请求超时（秒）
+    LLM_CONNECT_TIMEOUT: float = 30.0  # 连接超时（秒）
     
     # ===== Embedding 配置 =====
-    EMBEDDING_PROVIDER: Literal["gemini", "openai"] = "gemini"
+    # 与 LLM 类似，配置 EMBEDDING_BASE_URL 后自动使用 OpenAI 兼容模式
+    EMBEDDING_PROVIDER: str = "gemini"  # 改为 str
     EMBEDDING_API_KEY: str = ""  # 留空则使用 LLM_API_KEY
-    EMBEDDING_MODEL: str = ""  # 留空则使用默认模型
+    EMBEDDING_MODEL: str = ""  # 自定义服务必填
     EMBEDDING_BASE_URL: Optional[str] = None  # 留空则使用 LLM_BASE_URL
-    EMBEDDING_DIMENSION: int = 768  # Gemini text-embedding-004 维度（OpenAI 为 1536）
+    EMBEDDING_DIMENSION: int = 768  # 向量维度，需与模型匹配
     
     # ===== JWT 配置 =====
     JWT_SECRET_KEY: str = Field(default="jwt-secret-change-in-production")

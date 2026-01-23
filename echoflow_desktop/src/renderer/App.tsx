@@ -6,6 +6,7 @@ interface Status {
   isRecording: boolean
   privacyMode: boolean
   isLoggedIn: boolean
+  accessToken?: string
 }
 
 interface Settings {
@@ -761,6 +762,15 @@ function TimelinePage() {
 }
 
 // ===== 搜索页面 =====
+
+// 思考步骤类型定义
+interface ThoughtStep {
+  type: 'thought' | 'data'
+  step: string
+  content: any
+  timestamp: number
+}
+
 function SearchPage() {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
@@ -768,91 +778,143 @@ function SearchPage() {
   const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hasSearched, setHasSearched] = useState(false)
+  const [aiAnswer, setAiAnswer] = useState<string>('')
+  const [thoughts, setThoughts] = useState<ThoughtStep[]>([])
+  const [isStreaming, setIsStreaming] = useState(false)
 
   const handleSearch = async () => {
     if (!query.trim()) return
+    
+    // 重置状态
     setLoading(true)
+    setIsStreaming(true)
     setError(null)
+    setAiAnswer('')
+    setThoughts([])
     setHasSearched(true)
+    setResults([])
     
     try {
-      console.log('[Search] Sending request:', { query: query.trim(), top_k: 20 })
+      console.log('[Search] Starting stream search:', { question: query.trim() })
       
-      const data = await window.electronAPI.apiRequest({
+      // 获取 access token
+      const settings = await window.electronAPI.getSettings()
+      const statusData = await window.electronAPI.getStatus()
+      
+      if (!statusData.accessToken) {
+        setError('未登录，请先登录')
+        setLoading(false)
+        setIsStreaming(false)
+        return
+      }
+      
+      // 调用流式接口
+      const response = await fetch(`${settings.apiBaseUrl}/search/ask/stream`, {
         method: 'POST',
-        endpoint: '/search',
-        body: { query: query.trim(), top_k: 20 }
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${statusData.accessToken}`
+        },
+        body: JSON.stringify({ question: query.trim() })
       })
       
-      console.log('[Search] Response:', data)
-      
-      // 检查响应数据
-      if (!data) {
-        setError('服务器返回空数据')
-        setResults([])
-        return
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
       }
       
-      // 后端返回 {results: [{event: EventResponse, score, highlight}]}
-      // 需要转换为前端的 SearchResult 格式
-      const rawResults = data.results || data.items || []
-      console.log('[Search] Raw results count:', rawResults.length)
-      
-      if (rawResults.length === 0) {
-        setResults([])
-        return
+      if (!response.body) {
+        throw new Error('Response body is null')
       }
       
-      const mappedResults: SearchResult[] = rawResults.map((item: any, index: number) => {
-        // 兼容多种数据格式
-        const event = item.event || item
-        console.log(`[Search] Result ${index}:`, { id: event.id, app: event.app_name, title: event.window_title })
+      // 处理 SSE 流
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      
+      while (true) {
+        const { done, value } = await reader.read()
         
-        return {
-          id: event.id || `result-${index}`,
-          timestamp: event.timestamp || new Date().toISOString(),
-          screenshot_url: event.screenshot_url || '',
-          thumbnail_url: event.thumbnail_url || event.screenshot_url || '',
-          similarity: item.score || item.similarity || 0,
-          window_title: event.window_title || '',
-          app_name: event.app_name || '未知应用',
-          ocr_summary: event.ocr_summary || item.highlight || ''
+        if (done) {
+          console.log('[Search] Stream complete')
+          break
         }
-      })
-      
-      setResults(mappedResults)
-    } catch (e: any) {
-      console.error('[Search] Error:', e)
-      
-      if (e.message === 'SESSION_EXPIRED') {
-        window.electronAPI.logout()
-        setError('登录已过期，请重新登录')
-        return
+        
+        // 解码数据块
+        buffer += decoder.decode(value, { stream: true })
+        
+        // 按行分割
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || '' // 保留不完整的行
+        
+        for (const line of lines) {
+          if (line.trim() === '') continue
+          
+          if (line.startsWith('data: ')) {
+            try {
+              const jsonStr = line.slice(6)
+              const message = JSON.parse(jsonStr)
+              
+              console.log('[Search] SSE message:', message)
+              
+              if (message.type === 'thought' || message.type === 'data') {
+                // 添加思考步骤
+                setThoughts(prev => [...prev, message])
+              } else if (message.type === 'answer') {
+                // 累积答案
+                setAiAnswer(prev => prev + message.content)
+              } else if (message.type === 'related_events') {
+                // 设置相关事件
+                const mappedResults: SearchResult[] = message.content.map((event: any, index: number) => ({
+                  id: event.id || `result-${index}`,
+                  timestamp: event.timestamp || new Date().toISOString(),
+                  screenshot_url: event.screenshot_url || '',
+                  thumbnail_url: event.thumbnail_url || event.screenshot_url || '',
+                  similarity: 1.0,
+                  window_title: event.window_title || '',
+                  app_name: event.app_name || '未知应用',
+                  ocr_summary: event.ocr_summary || event.ocr_text || ''
+                }))
+                setResults(mappedResults)
+              } else if (message.type === 'done') {
+                console.log('[Search] Stream done')
+              } else if (message.type === 'error') {
+                setError(message.content?.message || '搜索失败')
+              }
+            } catch (e) {
+              console.error('[Search] Failed to parse SSE message:', line, e)
+            }
+          }
+        }
       }
       
-      // 解析错误信息
+    } catch (e: any) {
+      console.error('[Search] Stream error:', e)
+      
       let errorMsg = '搜索失败'
       if (e.message) {
         if (e.message.includes('fetch failed') || e.message.includes('ECONNREFUSED')) {
           errorMsg = '无法连接服务器，请检查后端服务是否运行'
-        } else if (e.message.includes('422')) {
+        } else if (e.message.includes('HTTP 401')) {
+          errorMsg = '登录已过期，请重新登录'
+          window.electronAPI.logout()
+        } else if (e.message.includes('HTTP 422')) {
           errorMsg = '搜索参数错误，请尝试其他关键词'
-        } else if (e.message.includes('500')) {
-          errorMsg = '服务器内部错误，请稍后重试'
+        } else if (e.message.includes('HTTP 500')) {
+          errorMsg = '服务器内部错误，请查看后端日志'
         } else {
           errorMsg = e.message
         }
       }
       
       setError(errorMsg)
-      setResults([])
     } finally {
       setLoading(false)
+      setIsStreaming(false)
     }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSearch()
+    if (e.key === 'Enter' && !loading) handleSearch()
   }
 
   return (
@@ -890,16 +952,135 @@ function SearchPage() {
           <div className="empty-state">
             <Icons.Sparkles />
             <p>输入关键词搜索你的屏幕记录</p>
-            <span>支持自然语言，如"昨天看的那个视频"</span>
+            <span>支持自然语言，如"我今天做了什么"、"昨天看的那个视频"</span>
+          </div>
+        )}
+        
+        {/* 思考步骤卡片 */}
+        {thoughts.length > 0 && (
+          <div className="thoughts-container">
+            {thoughts.map((thought, index) => (
+              <div key={index} className={`thought-card ${thought.type}`}>
+                {thought.step === 'intent_analysis' && thought.content.message && (
+                  <div className="thought-item">
+                    <div className="thought-icon">
+                      {thought.content.message.includes('✓') ? '✓' : '💭'}
+                    </div>
+                    <div className="thought-content">
+                      <div className="thought-title">{thought.content.message}</div>
+                      {thought.content.query_type && (
+                        <div className="thought-detail">
+                          <span>类型: {thought.content.query_type}</span>
+                          {thought.content.requires_full_scan !== undefined && (
+                            <span> • {thought.content.requires_full_scan ? '全量检索' : '关键词检索'}</span>
+                          )}
+                        </div>
+                      )}
+                      {thought.content.keywords && thought.content.keywords.length > 0 && (
+                        <div className="thought-detail">
+                          关键词: {thought.content.keywords.join(', ')}
+                        </div>
+                      )}
+                      {thought.content.reasoning && (
+                        <div className="thought-reasoning">{thought.content.reasoning}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                
+                {thought.step === 'strategy' && (
+                  <div className="thought-item">
+                    <div className="thought-icon">
+                      {thought.content.message?.includes('✓') ? '✓' : '🎯'}
+                    </div>
+                    <div className="thought-content">
+                      <div className="thought-title">{thought.content.message}</div>
+                      {thought.content.mode && (
+                        <div className="thought-detail">
+                          <span>模式: {thought.content.mode}</span>
+                          <span> • 限制: {thought.content.limit} 条</span>
+                        </div>
+                      )}
+                      {thought.content.reasoning && (
+                        <div className="thought-reasoning">{thought.content.reasoning}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                
+                {thought.step === 'retrieval' && thought.type === 'data' && (
+                  <div className="thought-item">
+                    <div className="thought-icon">
+                      {thought.content.message?.includes('✓') ? '✓' : '🔍'}
+                    </div>
+                    <div className="thought-content">
+                      <div className="thought-title">{thought.content.message}</div>
+                      <div className="thought-stats">
+                        {thought.content.found_total !== undefined && (
+                          <span>检索: {thought.content.found_total} 条</span>
+                        )}
+                        {thought.content.unique_count !== undefined && (
+                          <span> • 去重: {thought.content.unique_count} 条</span>
+                        )}
+                        {thought.content.final_count !== undefined && (
+                          <span> • 最终: {thought.content.final_count} 条</span>
+                        )}
+                      </div>
+                      {thought.content.time_range && (
+                        <div className="thought-detail">
+                          时间: {thought.content.time_range.start} ~ {thought.content.time_range.end}
+                        </div>
+                      )}
+                      {thought.content.top_apps && thought.content.top_apps.length > 0 && (
+                        <div className="thought-detail">
+                          应用: {thought.content.top_apps.map((a: any) => `${a.app}(${a.count})`).join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                
+                {thought.step === 'generation' && (
+                  <div className="thought-item">
+                    <div className="thought-icon">🤔</div>
+                    <div className="thought-content">
+                      <div className="thought-title">{thought.content.message}</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        
+        {/* AI 回答 */}
+        {aiAnswer && (
+          <div className="ai-answer-card">
+            <div className="ai-answer-header">
+              <Icons.Sparkles />
+              <span>AI 回答</span>
+              {isStreaming && <span className="streaming-indicator">生成中...</span>}
+            </div>
+            <div className="ai-answer-content">
+              {aiAnswer}
+              {isStreaming && <span className="cursor">|</span>}
+            </div>
           </div>
         )}
         
         {/* 无结果 */}
-        {hasSearched && results.length === 0 && !loading && !error && (
+        {hasSearched && !aiAnswer && results.length === 0 && !loading && !error && thoughts.length === 0 && (
           <div className="empty-state">
             <Icons.Search />
             <p>没有找到相关记录</p>
-            <span>尝试使用其他关键词，或检查是否有屏幕记录</span>
+            <span>尝试使用其他关键词，或检查是否已开启屏幕录制</span>
+          </div>
+        )}
+        
+        {/* 相关记录标题 */}
+        {results.length > 0 && (
+          <div className="related-events-header">
+            <h3>相关屏幕记录 ({results.length})</h3>
           </div>
         )}
 

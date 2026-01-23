@@ -54,14 +54,14 @@ class GeminiProvider(BaseLLMProvider):
                 self.use_proxy = True
         
         if self.use_proxy:
-            # 代理模式 - 使用 httpx 客户端
+            # 代理模式 - 使用 httpx 客户端，增加超时时间
             self._client = httpx.AsyncClient(
                 base_url=base_url.rstrip('/') if base_url else "https://api.openai.com",
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json"
                 },
-                timeout=60.0
+                timeout=httpx.Timeout(120.0, connect=30.0)  # 增加超时时间
             )
     
     @property
@@ -126,22 +126,44 @@ class GeminiProvider(BaseLLMProvider):
                 "max_tokens": max_tokens
             }
             
+            print(f"[GeminiProvider] Proxy request: model={model}, max_tokens={max_tokens}")
+            
             # 代理 API 可能使用 /chat/completions 或 /v1/chat/completions
             response = await self._client.post("/chat/completions", json=payload)
             response.raise_for_status()
             
             data = response.json()
             
+            # 检查响应完整性
+            if "choices" not in data or len(data["choices"]) == 0:
+                print(f"[GeminiProvider] WARNING: Empty choices in response: {data}")
+                raise LLMProviderException(provider="gemini", message="Empty response from API")
+            
+            content = data["choices"][0].get("message", {}).get("content", "")
+            finish_reason = data["choices"][0].get("finish_reason", "unknown")
+            
+            print(f"[GeminiProvider] Response: content_len={len(content)}, finish_reason={finish_reason}")
+            
+            # 如果响应被截断，记录警告
+            if finish_reason == "length":
+                print(f"[GeminiProvider] WARNING: Response truncated due to max_tokens limit")
+            
             return LLMResponse(
-                content=data["choices"][0]["message"]["content"],
+                content=content,
                 model=data.get("model", model),
                 usage=data.get("usage"),
-                finish_reason=data["choices"][0].get("finish_reason")
+                finish_reason=finish_reason
             )
             
         except httpx.HTTPStatusError as e:
-            raise LLMProviderException(provider="gemini", message=f"HTTP {e.response.status_code}: {e.response.text}")
+            error_text = e.response.text[:500] if e.response.text else "No error text"
+            print(f"[GeminiProvider] HTTP Error {e.response.status_code}: {error_text}")
+            raise LLMProviderException(provider="gemini", message=f"HTTP {e.response.status_code}: {error_text}")
+        except httpx.TimeoutException as e:
+            print(f"[GeminiProvider] Timeout error: {e}")
+            raise LLMProviderException(provider="gemini", message=f"Request timeout: {e}")
         except Exception as e:
+            print(f"[GeminiProvider] Unexpected error: {type(e).__name__}: {e}")
             raise LLMProviderException(provider="gemini", message=str(e))
     
     async def _generate_text_native(
