@@ -81,7 +81,7 @@ export default function Layout() {
               下载桌面客户端开始录制屏幕
             </p>
             <button
-              onClick={() => toast.info('桌面客户端下载即将推出')}
+              onClick={() => navigate('/download')}
               className="w-full px-3 py-2 rounded-lg bg-primary/20 hover:bg-primary/30 text-primary text-sm transition-colors flex items-center justify-center gap-2"
             >
               <Download className="w-4 h-4" />

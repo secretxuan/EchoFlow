@@ -1,0 +1,5 @@
+# 客户端安装包存放目录
+# 打包后的文件放在这里:
+# - EchoFlow-1.0.0.dmg (macOS Intel)
+# - EchoFlow-1.0.0-arm64.dmg (macOS Apple Silicon)
+# - EchoFlow-Setup-1.0.0.exe (Windows)

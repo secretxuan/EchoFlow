@@ -8,6 +8,7 @@ import TimelinePage from '@/pages/Timeline'
 import SearchPage from '@/pages/Search'
 import SettingsPage from '@/pages/Settings'
 import ReportPage from '@/pages/Report'
+import DownloadPage from '@/pages/Download'
 
 // 受保护路由
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -25,6 +26,7 @@ function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/download" element={<DownloadPage />} />
         
         <Route
           path="/"

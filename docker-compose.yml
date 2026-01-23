@@ -9,6 +9,8 @@ services:
       dockerfile: Dockerfile
     ports:
       - "80:80"
+    volumes:
+      - ./downloads:/usr/share/nginx/downloads:ro  # 客户端下载目录
     depends_on:
       - api
     networks:
