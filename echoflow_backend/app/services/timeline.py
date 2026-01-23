@@ -116,6 +116,9 @@ class TimelineService:
         if not events:
             return {
                 "total_events": 0,
+                "total_captures": 0,
+                "active_hours": 0.0,
+                "top_apps": [],
                 "app_distribution": {},
                 "activity_distribution": {},
                 "key_frames": [],
@@ -132,11 +135,32 @@ class TimelineService:
             if event.activity_type:
                 activity_counts[event.activity_type] = activity_counts.get(event.activity_type, 0) + 1
         
+        # 计算活跃小时数 (假设平均截图间隔为 5 秒)
+        AVERAGE_INTERVAL_SECONDS = 5
+        active_seconds = len(events) * AVERAGE_INTERVAL_SECONDS
+        active_hours = round(active_seconds / 3600, 2)
+        
+        # 计算 top_apps (带时长，按使用时长排序)
+        top_apps = [
+            {
+                "app": app_name,
+                "duration": count * AVERAGE_INTERVAL_SECONDS  # 秒为单位
+            }
+            for app_name, count in sorted(
+                app_counts.items(), 
+                key=lambda x: x[1], 
+                reverse=True
+            )
+        ]
+        
         # 选择关键帧（每小时选一帧）
         key_frames = self._select_key_frames(events, interval_minutes=60)
         
         return {
             "total_events": len(events),
+            "total_captures": len(events),  # Desktop 端兼容字段
+            "active_hours": active_hours,
+            "top_apps": top_apps,
             "app_distribution": app_counts,
             "activity_distribution": activity_counts,
             "key_frames": [

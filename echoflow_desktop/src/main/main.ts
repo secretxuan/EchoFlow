@@ -404,9 +404,10 @@ function setupIPC() {
     const accessToken = store.get('accessToken')
     const url = `${baseUrl}${endpoint}`
     
-    console.log(`[API] ${method} ${url}`)
+    console.log(`[API] ${method} ${url}`, body ? JSON.stringify(body).substring(0, 200) : '')
     
     try {
+      const startTime = Date.now()
       const response = await fetch(url, {
         method,
         headers: {
@@ -416,8 +417,12 @@ function setupIPC() {
         ...(body ? { body: JSON.stringify(body) } : {})
       })
       
+      const elapsed = Date.now() - startTime
+      console.log(`[API] Response: ${response.status} (${elapsed}ms)`)
+      
       // Token 过期，尝试刷新
       if (response.status === 401) {
+        console.log('[API] Token expired, attempting refresh...')
         const refreshToken = store.get('refreshToken')
         if (refreshToken) {
           const refreshResponse = await fetch(`${baseUrl}/auth/refresh`, {
@@ -430,6 +435,7 @@ function setupIPC() {
             const tokens = await refreshResponse.json() as { access_token: string; refresh_token: string }
             store.set('accessToken', tokens.access_token)
             store.set('refreshToken', tokens.refresh_token)
+            console.log('[API] Token refreshed, retrying request...')
             
             // 重试原始请求
             const retryResponse = await fetch(url, {
@@ -442,11 +448,16 @@ function setupIPC() {
             })
             
             if (!retryResponse.ok) {
+              const errorText = await retryResponse.text()
+              console.error('[API] Retry failed:', retryResponse.status, errorText.substring(0, 200))
               throw new Error(`请求失败 (${retryResponse.status})`)
             }
-            return await retryResponse.json()
+            const retryData = await retryResponse.json()
+            console.log('[API] Retry successful')
+            return retryData
           } else {
             // 刷新失败，需要重新登录
+            console.log('[API] Token refresh failed, session expired')
             store.set('accessToken', '')
             store.set('refreshToken', '')
             throw new Error('SESSION_EXPIRED')
@@ -456,16 +467,37 @@ function setupIPC() {
       }
       
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({})) as { message?: string }
-        throw new Error(errorData.message || `请求失败 (${response.status})`)
+        const errorText = await response.text()
+        console.error('[API] Error response:', response.status, errorText.substring(0, 500))
+        
+        let errorMessage = `请求失败 (${response.status})`
+        try {
+          const errorData = JSON.parse(errorText) as { message?: string; detail?: string }
+          errorMessage = errorData.message || errorData.detail || errorMessage
+        } catch {
+          // 无法解析JSON，使用默认错误信息
+        }
+        throw new Error(errorMessage)
       }
       
       // 检查是否有内容返回
       const text = await response.text()
-      return text ? JSON.parse(text) : null
+      if (!text) {
+        console.log('[API] Empty response')
+        return null
+      }
+      
+      const data = JSON.parse(text)
+      console.log('[API] Success, data keys:', Object.keys(data).join(', '))
+      return data
     } catch (err) {
       const error = err as Error
       console.error('[API] Request error:', error.message)
+      
+      // 提供更友好的错误信息
+      if (error.message.includes('fetch failed') || error.message.includes('ECONNREFUSED')) {
+        throw new Error(`无法连接服务器 (${baseUrl})`)
+      }
       throw error
     }
   })

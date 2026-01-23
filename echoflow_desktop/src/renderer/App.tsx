@@ -443,21 +443,49 @@ function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode; labe
 function HomePage({ status, onStatusChange }: { status: Status; onStatusChange: () => void }) {
   const [dailySummary, setDailySummary] = useState<DailySummary | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     loadDailySummary()
   }, [])
 
   const loadDailySummary = async () => {
+    setError(null)
     try {
       const today = new Date().toISOString().split('T')[0]
+      console.log('[Home] Loading summary for:', today)
+      
       const data = await window.electronAPI.apiRequest({
         method: 'GET',
         endpoint: `/timeline/summary?date=${today}`
       })
-      setDailySummary(data)
-    } catch (e) {
-      console.error('Failed to load daily summary:', e)
+      
+      console.log('[Home] Summary response:', data)
+      
+      if (data) {
+        // 兼容不同的数据格式
+        setDailySummary({
+          total_captures: data.total_captures || data.total_events || 0,
+          active_hours: data.active_hours || data.activeHours || 0,
+          top_apps: data.top_apps || data.topApps || []
+        })
+      } else {
+        setDailySummary(null)
+      }
+    } catch (e: any) {
+      console.error('[Home] Failed to load summary:', e)
+      
+      if (e.message === 'SESSION_EXPIRED') {
+        await window.electronAPI.logout()
+        return
+      }
+      
+      // 解析错误
+      if (e.message?.includes('fetch failed') || e.message?.includes('ECONNREFUSED')) {
+        setError('无法连接服务器')
+      } else {
+        setError(e.message || '加载失败')
+      }
     } finally {
       setLoading(false)
     }
@@ -511,14 +539,16 @@ function HomePage({ status, onStatusChange }: { status: Status; onStatusChange: 
           <h3>今日统计</h3>
           {loading ? (
             <div className="loading-spinner"><div className="spinner" /></div>
+          ) : error ? (
+            <p className="no-data" style={{ color: 'var(--danger)' }}>{error}</p>
           ) : dailySummary ? (
             <div className="stats-grid">
               <div className="stat-item">
-                <span className="stat-value">{dailySummary.total_captures}</span>
+                <span className="stat-value">{dailySummary.total_captures || 0}</span>
                 <span className="stat-label">截图数</span>
               </div>
               <div className="stat-item">
-                <span className="stat-value">{dailySummary.active_hours.toFixed(1)}</span>
+                <span className="stat-value">{(dailySummary.active_hours || 0).toFixed(1)}</span>
                 <span className="stat-label">活跃小时</span>
               </div>
             </div>
@@ -532,12 +562,14 @@ function HomePage({ status, onStatusChange }: { status: Status; onStatusChange: 
           <h3>常用应用</h3>
           {loading ? (
             <div className="loading-spinner"><div className="spinner" /></div>
+          ) : error ? (
+            <p className="no-data" style={{ color: 'var(--danger)' }}>{error}</p>
           ) : dailySummary?.top_apps?.length ? (
             <div className="apps-list">
               {dailySummary.top_apps.slice(0, 5).map((app, i) => (
                 <div key={i} className="app-item">
-                  <span className="app-name">{app.app}</span>
-                  <span className="app-time">{Math.round(app.duration / 60)}分钟</span>
+                  <span className="app-name">{app.app || app.app_name || '未知应用'}</span>
+                  <span className="app-time">{Math.round((app.duration || 0) / 60)}分钟</span>
                 </div>
               ))}
             </div>
@@ -554,6 +586,7 @@ function HomePage({ status, onStatusChange }: { status: Status; onStatusChange: 
 function TimelinePage() {
   const [frames, setFrames] = useState<TimelineFrame[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0])
   const [isPlaying, setIsPlaying] = useState(false)
@@ -581,20 +614,45 @@ function TimelinePage() {
 
   const loadFrames = async () => {
     setLoading(true)
+    setError(null)
     try {
       const start = `${selectedDate}T00:00:00`
       const end = `${selectedDate}T23:59:59`
+      console.log('[Timeline] Loading frames:', { start, end })
+      
       const data = await window.electronAPI.apiRequest({
         method: 'GET',
         endpoint: `/timeline/frames?start_time=${start}&end_time=${end}&limit=500`
       })
-      setFrames(data.frames || [])
+      
+      console.log('[Timeline] Response:', { frames: data.frames?.length || 0 })
+      
+      // 兼容不同的数据格式
+      const rawFrames = data.frames || data.items || []
+      const mappedFrames = rawFrames.map((f: any) => ({
+        id: f.id || f.event_id,
+        time: f.time || f.timestamp,
+        img_url: f.img_url || f.screenshot_url,
+        thumbnail_url: f.thumbnail_url || f.img_url || f.screenshot_url,
+        context: f.context || f.window_title || '',
+        activity_type: f.activity_type || f.app_name || ''
+      }))
+      
+      setFrames(mappedFrames)
       setCurrentIndex(0)
     } catch (e: any) {
+      console.error('[Timeline] Failed to load frames:', e)
+      
       if (e.message === 'SESSION_EXPIRED') {
         window.electronAPI.logout()
+        return
       }
-      console.error('Failed to load frames:', e)
+      
+      if (e.message?.includes('fetch failed') || e.message?.includes('ECONNREFUSED')) {
+        setError('无法连接服务器')
+      } else {
+        setError(e.message || '加载失败')
+      }
     } finally {
       setLoading(false)
     }
@@ -629,6 +687,12 @@ function TimelinePage() {
 
       {loading ? (
         <div className="loading-container"><div className="spinner large" /></div>
+      ) : error ? (
+        <div className="empty-state">
+          <Icons.Alert />
+          <p style={{ color: 'var(--danger)' }}>{error}</p>
+          <button className="btn-secondary" onClick={loadFrames}>重试</button>
+        </div>
       ) : frames.length === 0 ? (
         <div className="empty-state">
           <Icons.Timeline />
@@ -702,22 +766,86 @@ function SearchPage() {
   const [results, setResults] = useState<SearchResult[]>([])
   const [loading, setLoading] = useState(false)
   const [selectedResult, setSelectedResult] = useState<SearchResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [hasSearched, setHasSearched] = useState(false)
 
   const handleSearch = async () => {
     if (!query.trim()) return
     setLoading(true)
+    setError(null)
+    setHasSearched(true)
+    
     try {
+      console.log('[Search] Sending request:', { query: query.trim(), top_k: 20 })
+      
       const data = await window.electronAPI.apiRequest({
         method: 'POST',
-        endpoint: '/search/semantic',
+        endpoint: '/search',
         body: { query: query.trim(), top_k: 20 }
       })
-      setResults(data.results || [])
+      
+      console.log('[Search] Response:', data)
+      
+      // 检查响应数据
+      if (!data) {
+        setError('服务器返回空数据')
+        setResults([])
+        return
+      }
+      
+      // 后端返回 {results: [{event: EventResponse, score, highlight}]}
+      // 需要转换为前端的 SearchResult 格式
+      const rawResults = data.results || data.items || []
+      console.log('[Search] Raw results count:', rawResults.length)
+      
+      if (rawResults.length === 0) {
+        setResults([])
+        return
+      }
+      
+      const mappedResults: SearchResult[] = rawResults.map((item: any, index: number) => {
+        // 兼容多种数据格式
+        const event = item.event || item
+        console.log(`[Search] Result ${index}:`, { id: event.id, app: event.app_name, title: event.window_title })
+        
+        return {
+          id: event.id || `result-${index}`,
+          timestamp: event.timestamp || new Date().toISOString(),
+          screenshot_url: event.screenshot_url || '',
+          thumbnail_url: event.thumbnail_url || event.screenshot_url || '',
+          similarity: item.score || item.similarity || 0,
+          window_title: event.window_title || '',
+          app_name: event.app_name || '未知应用',
+          ocr_summary: event.ocr_summary || item.highlight || ''
+        }
+      })
+      
+      setResults(mappedResults)
     } catch (e: any) {
+      console.error('[Search] Error:', e)
+      
       if (e.message === 'SESSION_EXPIRED') {
         window.electronAPI.logout()
+        setError('登录已过期，请重新登录')
+        return
       }
-      console.error('Search failed:', e)
+      
+      // 解析错误信息
+      let errorMsg = '搜索失败'
+      if (e.message) {
+        if (e.message.includes('fetch failed') || e.message.includes('ECONNREFUSED')) {
+          errorMsg = '无法连接服务器，请检查后端服务是否运行'
+        } else if (e.message.includes('422')) {
+          errorMsg = '搜索参数错误，请尝试其他关键词'
+        } else if (e.message.includes('500')) {
+          errorMsg = '服务器内部错误，请稍后重试'
+        } else {
+          errorMsg = e.message
+        }
+      }
+      
+      setError(errorMsg)
+      setResults([])
     } finally {
       setLoading(false)
     }
@@ -748,22 +876,47 @@ function SearchPage() {
       </div>
 
       <div className="search-results">
-        {results.length === 0 && !loading && (
+        {/* 错误提示 */}
+        {error && (
+          <div className="error-state">
+            <Icons.Alert />
+            <p>{error}</p>
+            <button className="btn-secondary" onClick={() => setError(null)}>关闭</button>
+          </div>
+        )}
+        
+        {/* 初始状态 */}
+        {!hasSearched && !error && (
           <div className="empty-state">
             <Icons.Sparkles />
             <p>输入关键词搜索你的屏幕记录</p>
             <span>支持自然语言，如"昨天看的那个视频"</span>
           </div>
         )}
+        
+        {/* 无结果 */}
+        {hasSearched && results.length === 0 && !loading && !error && (
+          <div className="empty-state">
+            <Icons.Search />
+            <p>没有找到相关记录</p>
+            <span>尝试使用其他关键词，或检查是否有屏幕记录</span>
+          </div>
+        )}
 
         <div className="results-grid">
           {results.map((result) => (
             <div key={result.id} className="result-card" onClick={() => setSelectedResult(result)}>
-              <img src={result.thumbnail_url || result.screenshot_url} alt="" />
+              {result.thumbnail_url || result.screenshot_url ? (
+                <img src={result.thumbnail_url || result.screenshot_url} alt="" onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = 'none'
+                }} />
+              ) : (
+                <div className="no-image">无图片</div>
+              )}
               <div className="result-info">
                 <span className="result-time">{new Date(result.timestamp).toLocaleString('zh-CN')}</span>
                 <span className="result-app">{result.app_name || '未知应用'}</span>
-                {result.ocr_summary && <p className="result-summary">{result.ocr_summary}</p>}
+                {result.ocr_summary && <p className="result-summary">{result.ocr_summary.substring(0, 100)}{result.ocr_summary.length > 100 ? '...' : ''}</p>}
               </div>
             </div>
           ))}
@@ -774,11 +927,16 @@ function SearchPage() {
       {selectedResult && (
         <div className="detail-modal" onClick={() => setSelectedResult(null)}>
           <div className="detail-content" onClick={(e) => e.stopPropagation()}>
-            <img src={selectedResult.screenshot_url} alt="" />
+            {selectedResult.screenshot_url ? (
+              <img src={selectedResult.screenshot_url} alt="" />
+            ) : (
+              <div className="no-image large">无图片</div>
+            )}
             <div className="detail-info">
               <h3>{selectedResult.app_name || '未知应用'}</h3>
               <p>{selectedResult.window_title}</p>
               <span>{new Date(selectedResult.timestamp).toLocaleString('zh-CN')}</span>
+              {selectedResult.ocr_summary && <p className="detail-summary">{selectedResult.ocr_summary}</p>}
             </div>
             <button className="close-btn" onClick={() => setSelectedResult(null)}>×</button>
           </div>
@@ -794,6 +952,8 @@ function ReportsPage() {
   const [selectedReport, setSelectedReport] = useState<Report | null>(null)
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [generateError, setGenerateError] = useState<string | null>(null)
 
   useEffect(() => {
     loadReports()
@@ -801,14 +961,22 @@ function ReportsPage() {
 
   const loadReports = async () => {
     setLoading(true)
+    setError(null)
     try {
+      console.log('[Reports] Loading reports...')
       const data = await window.electronAPI.apiRequest({
         method: 'GET',
         endpoint: '/reports?limit=30'
       })
-      setReports(data.reports || [])
-    } catch (e) {
-      console.error('Failed to load reports:', e)
+      console.log('[Reports] Response:', data)
+      setReports(data.items || data.reports || [])
+    } catch (e: any) {
+      console.error('[Reports] Failed to load:', e)
+      if (e.message === 'SESSION_EXPIRED') {
+        window.electronAPI.logout()
+        return
+      }
+      setError(e.message || '加载失败')
     } finally {
       setLoading(false)
     }
@@ -816,20 +984,24 @@ function ReportsPage() {
 
   const loadReportDetail = async (id: string) => {
     try {
+      console.log('[Reports] Loading detail:', id)
       const data = await window.electronAPI.apiRequest({
         method: 'GET',
         endpoint: `/reports/${id}`
       })
+      console.log('[Reports] Detail response:', data)
       setSelectedReport(data)
-    } catch (e) {
-      console.error('Failed to load report detail:', e)
+    } catch (e: any) {
+      console.error('[Reports] Failed to load detail:', e)
     }
   }
 
   const generateReport = async () => {
     setGenerating(true)
+    setGenerateError(null)
     try {
       const today = new Date().toISOString().split('T')[0]
+      console.log('[Reports] Generating for:', today)
       await window.electronAPI.apiRequest({
         method: 'POST',
         endpoint: '/reports/generate',
@@ -840,8 +1012,9 @@ function ReportsPage() {
         loadReports()
         setGenerating(false)
       }, 3000)
-    } catch (e) {
-      console.error('Failed to generate report:', e)
+    } catch (e: any) {
+      console.error('[Reports] Failed to generate:', e)
+      setGenerateError(e.message || '生成失败')
       setGenerating(false)
     }
   }
@@ -855,12 +1028,27 @@ function ReportsPage() {
           {generating ? '生成中...' : '生成今日日报'}
         </button>
       </header>
+      
+      {/* 生成错误提示 */}
+      {generateError && (
+        <div className="error-state" style={{ margin: '0 0 16px 0' }}>
+          <Icons.Alert />
+          <p>{generateError}</p>
+          <button className="btn-secondary" onClick={() => setGenerateError(null)}>关闭</button>
+        </div>
+      )}
 
       <div className="reports-layout">
         {/* 日报列表 */}
         <div className="reports-list">
           {loading ? (
             <div className="loading-spinner"><div className="spinner" /></div>
+          ) : error ? (
+            <div className="empty-state small">
+              <Icons.Alert />
+              <p style={{ color: 'var(--danger)' }}>{error}</p>
+              <button className="btn-secondary" onClick={loadReports}>重试</button>
+            </div>
           ) : reports.length === 0 ? (
             <div className="empty-state small">
               <Icons.Report />

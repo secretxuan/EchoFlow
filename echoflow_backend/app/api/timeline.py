@@ -55,18 +55,28 @@ async def get_frames(
 async def get_daily_summary(
     user_id: CurrentUserId,
     timeline_service: TimelineService = Depends(get_timeline_service),
-    date: Optional[datetime] = Query(None, description="日期，默认今天")
+    date: Optional[str] = Query(None, description="日期字符串，格式 YYYY-MM-DD，默认今天")
 ):
     """
     获取某天的活动摘要
     用于首页展示
     """
-    if not date:
-        date = datetime.utcnow()
+    if date:
+        # 解析日期字符串
+        try:
+            parsed_date = datetime.strptime(date, "%Y-%m-%d")
+        except ValueError:
+            # 尝试解析 ISO 格式
+            try:
+                parsed_date = datetime.fromisoformat(date.replace('Z', '+00:00'))
+            except:
+                parsed_date = datetime.now()
+    else:
+        parsed_date = datetime.now()
     
     return await timeline_service.get_daily_summary(
         user_id=UUID(user_id),
-        date=date
+        date=parsed_date
     )
 
 

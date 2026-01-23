@@ -31,6 +31,7 @@ export default function SearchPage() {
     setLoading(true)
     
     try {
+      // 先尝试AI问答
       const response = await api.post('/search/ask', {
         question: userMessage,
         include_history: true
@@ -44,14 +45,59 @@ export default function SearchPage() {
           events: response.data.related_events
         }
       ])
-    } catch (error) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          type: 'assistant',
-          content: '抱歉，搜索时出现了问题。请稍后重试。'
+    } catch (error: any) {
+      // AI问答失败，降级到语义搜索
+      console.warn('AI问答失败，降级到语义搜索:', error.message)
+      
+      try {
+        const fallbackResponse = await api.post('/search', {
+          query: userMessage,
+          top_k: 10
+        })
+        
+        const results = fallbackResponse.data.results || []
+        
+        if (results.length > 0) {
+          // 构建搜索结果摘要
+          const summary = `找到了 ${results.length} 条相关记录，以下是最相关的内容：\n\n${
+            results.slice(0, 3).map((item: any, i: number) => {
+              const event = item.event || item
+              const time = new Date(event.timestamp).toLocaleString('zh-CN')
+              const app = event.app_name || '未知应用'
+              const title = event.window_title || '无标题'
+              const summary = event.ocr_summary || item.highlight || '无描述'
+              return `${i + 1}. [${time}] ${app} - ${title}\n   ${summary.substring(0, 100)}${summary.length > 100 ? '...' : ''}`
+            }).join('\n\n')
+          }`
+          
+          const events = results.map((item: any) => item.event || item)
+          
+          setMessages((prev) => [
+            ...prev,
+            {
+              type: 'assistant',
+              content: summary,
+              events: events
+            }
+          ])
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              type: 'assistant',
+              content: '没有找到相关的屏幕记录。可能是因为：\n1. 该时间段没有录制屏幕\n2. 关键词不够准确，试试换个说法\n3. 数据还在处理中，请稍后再试'
+            }
+          ])
         }
-      ])
+      } catch (fallbackError) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            type: 'assistant',
+            content: '抱歉，搜索时出现了问题。请稍后重试。'
+          }
+        ])
+      }
     } finally {
       setLoading(false)
     }

@@ -31,6 +31,7 @@ def process_embedding(self, event_id: str):
     """
     处理事件的向量嵌入
     在上传截图后异步生成 embedding
+    优先使用 AI 生成的摘要，因为它更有语义价值
     """
     async def _process():
         async with async_session_maker() as session:
@@ -47,15 +48,40 @@ def process_embedding(self, event_id: str):
                 return {"status": "skipped", "message": "Embedding already exists"}
             
             # 构建文本用于 embedding
+            # 优先使用 ocr_summary（AI 生成的活动描述），因为它更有语义价值
             text_parts = []
+            
+            # 添加时间上下文
+            if event.timestamp:
+                weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][event.timestamp.weekday()]
+                text_parts.append(f"时间: {event.timestamp.strftime('%Y-%m-%d %H:%M')} {weekday}")
+            
             if event.app_name:
-                text_parts.append(f"Application: {event.app_name}")
+                text_parts.append(f"应用: {event.app_name}")
+            
             if event.window_title:
-                text_parts.append(f"Window: {event.window_title}")
+                text_parts.append(f"窗口: {event.window_title}")
+            
+            if event.activity_type:
+                text_parts.append(f"活动类型: {event.activity_type}")
+            
+            # 优先使用 AI 摘要
+            if event.ocr_summary:
+                text_parts.append(f"活动描述: {event.ocr_summary}")
+            
+            # 如果有 OCR 原文，添加关键内容
             if event.ocr_text:
+                # 提取 OCR 文本（如果 ocr_text 包含 AI 描述，跳过描述部分）
+                ocr_content = event.ocr_text
+                if "--- OCR 原文 ---" in ocr_content:
+                    ocr_content = ocr_content.split("--- OCR 原文 ---")[-1].strip()
+                
                 # 限制长度
-                ocr = event.ocr_text[:2000] if len(event.ocr_text) > 2000 else event.ocr_text
-                text_parts.append(f"Content: {ocr}")
+                if len(ocr_content) > 1500:
+                    ocr_content = ocr_content[:1500] + "..."
+                
+                if ocr_content:
+                    text_parts.append(f"屏幕内容: {ocr_content}")
             
             if not text_parts:
                 return {"status": "skipped", "message": "No text content"}
