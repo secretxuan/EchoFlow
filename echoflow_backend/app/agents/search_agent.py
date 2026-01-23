@@ -124,7 +124,11 @@ class SearchAgent:
         top_k: int = 20
     ):
         """
-        流式智能搜索 - 实时输出思考过程和答案
+        流式智能搜索 - 多轮迭代分析架构
+        
+        当数据量大时，采用多轮分析策略：
+        1. 第一轮：分批摘要/提取关键信息
+        2. 第二轮：基于摘要做最终综合分析
         
         Yields:
             SSE 格式的消息:
@@ -134,6 +138,10 @@ class SearchAgent:
             - type="done": 完成标记
         """
         import time
+        
+        # 配置参数
+        BATCH_SIZE = 15  # 每批处理的事件数
+        MULTI_ROUND_THRESHOLD = 25  # 超过此数量启用多轮分析
         
         print(f"[SearchAgent] Starting STREAM search for user {user_id}, question: '{question}'")
         
@@ -224,14 +232,16 @@ class SearchAgent:
         
         # 去重排序
         unique_events = self._deduplicate_and_rank(all_events, keywords)
-        final_events = unique_events[:top_k]
         
-        # 统计应用分布
+        # 统计应用分布（基于全部去重结果）
         app_stats = {}
-        for event in final_events:
+        for event in unique_events:
             app = event.app_name or "未知应用"
             app_stats[app] = app_stats.get(app, 0) + 1
         top_apps = sorted(app_stats.items(), key=lambda x: x[1], reverse=True)[:5]
+        
+        # 判断是否需要多轮分析
+        need_multi_round = len(unique_events) > MULTI_ROUND_THRESHOLD
         
         yield {
             "type": "data",
@@ -240,7 +250,7 @@ class SearchAgent:
                 "message": f"✓ 检索完成",
                 "found_total": len(all_events),
                 "unique_count": len(unique_events),
-                "final_count": len(final_events),
+                "analysis_mode": "多轮迭代分析" if need_multi_round else "单轮分析",
                 "time_range": {
                     "start": start_time.strftime("%Y-%m-%d %H:%M") if start_time else None,
                     "end": end_time.strftime("%Y-%m-%d %H:%M") if end_time else None
@@ -250,83 +260,46 @@ class SearchAgent:
             "timestamp": time.time()
         }
         
-        # Step 4: 生成答案
-        yield {
-            "type": "thought",
-            "step": "generation",
-            "content": {"message": "正在生成回答..."},
-            "timestamp": time.time()
-        }
-        
-        # 流式生成答案
-        if not final_events:
+        # Step 4: 生成答案（根据数据量选择策略）
+        if not unique_events:
             yield {
                 "type": "answer",
                 "content": "抱歉，没有找到与您问题相关的屏幕记录。请尝试使用不同的关键词或时间范围。",
                 "timestamp": time.time()
             }
+        elif need_multi_round:
+            # 多轮迭代分析
+            async for msg in self._multi_round_analysis(
+                question=question,
+                events=unique_events,
+                analysis=analysis,
+                batch_size=BATCH_SIZE
+            ):
+                yield msg
         else:
-            # 构建上下文
+            # 单轮分析（数据量小）
+            yield {
+                "type": "thought",
+                "step": "generation",
+                "content": {"message": "正在生成回答..."},
+                "timestamp": time.time()
+            }
+            
+            final_events = unique_events[:top_k]
             context = self._build_rich_context(final_events)
             search_intent = analysis.get("intent", "general")
             
-            # 调用 LLM 流式生成
-            llm = self.llm_factory.get_provider()
-            
-            intent_prompts = {
-                "find_activity": "请基于记录，准确描述用户在做什么活动。",
-                "find_content": "请找出记录中与问题相关的具体内容。",
-                "find_app": "请列出相关的应用程序及使用情况。",
-                "summarize": "请对这段时间的活动进行概括总结。",
-                "general": "请根据记录回答用户的问题。"
-            }
-            
-            intent_instruction = intent_prompts.get(search_intent, intent_prompts["general"])
-            
-            messages = [
-                LLMMessage(
-                    role="system",
-                    content=f"""你是 EchoFlow 的智能助手，帮助用户回忆和分析他们的屏幕活动历史。
-
-{intent_instruction}
-
-回答要求：
-1. 简洁准确，直接回答问题
-2. 如果有具体的时间、应用、内容，要明确指出
-3. 如果信息不足以完全回答，诚实说明并给出已知信息
-4. 使用中文回答"""
-                ),
-                LLMMessage(
-                    role="user",
-                    content=f"""相关屏幕记录（共{len(final_events)}条）：
-
-{context}
-
----
-问题：{question}
-
-请回答："""
-                )
-            ]
-            
-            try:
-                async for chunk in llm.generate_text_stream(messages, temperature=0.5, max_tokens=1000):
-                    yield {
-                        "type": "answer",
-                        "content": chunk,
-                        "timestamp": time.time()
-                    }
-            except Exception as e:
-                print(f"[SearchAgent] Stream generation failed: {e}")
-                # 降级到非流式
-                fallback_answer = self._build_fallback_answer(final_events)
-                yield {
-                    "type": "answer",
-                    "content": fallback_answer,
-                    "timestamp": time.time()
-                }
+            async for msg in self._generate_answer_stream(
+                question=question,
+                context=context,
+                search_intent=search_intent,
+                event_count=len(final_events)
+            ):
+                yield msg
         
         # Step 5: 发送相关事件和完成标记
+        # 返回最相关的事件（最多 top_k 条）
+        final_events = unique_events[:top_k]
         yield {
             "type": "related_events",
             "content": [EventResponse.model_validate(e).model_dump(mode='json') for e in final_events],
@@ -337,6 +310,245 @@ class SearchAgent:
             "type": "done",
             "timestamp": time.time()
         }
+    
+    async def _multi_round_analysis(
+        self,
+        question: str,
+        events: List[Event],
+        analysis: Dict[str, Any],
+        batch_size: int = 15
+    ):
+        """
+        多轮迭代分析
+        
+        策略：
+        1. 将事件分批，每批让 LLM 提取与问题相关的关键信息
+        2. 汇总所有批次的摘要
+        3. 基于汇总做最终综合分析
+        """
+        import time
+        import math
+        
+        llm = self.llm_factory.get_provider()
+        search_intent = analysis.get("intent", "general")
+        
+        # 计算批次数
+        total_batches = math.ceil(len(events) / batch_size)
+        
+        yield {
+            "type": "thought",
+            "step": "multi_round",
+            "content": {
+                "message": f"数据量较大（{len(events)}条），启动多轮迭代分析...",
+                "total_events": len(events),
+                "batch_size": batch_size,
+                "total_batches": total_batches
+            },
+            "timestamp": time.time()
+        }
+        
+        # 第一轮：分批提取关键信息
+        batch_summaries = []
+        
+        for batch_idx in range(total_batches):
+            start_idx = batch_idx * batch_size
+            end_idx = min(start_idx + batch_size, len(events))
+            batch_events = events[start_idx:end_idx]
+            
+            yield {
+                "type": "thought",
+                "step": "batch_analysis",
+                "content": {
+                    "message": f"正在分析第 {batch_idx + 1}/{total_batches} 批数据...",
+                    "batch": batch_idx + 1,
+                    "events_in_batch": len(batch_events)
+                },
+                "timestamp": time.time()
+            }
+            
+            # 构建批次上下文
+            batch_context = self._build_rich_context(batch_events)
+            
+            # 让 LLM 提取这批数据中与问题相关的关键信息
+            extract_messages = [
+                LLMMessage(
+                    role="system",
+                    content=f"""你是一个信息提取助手。从屏幕记录中提取与用户问题相关的关键信息。
+
+任务：分析以下屏幕记录，提取与问题相关的关键信息点。
+
+要求：
+1. 只提取与问题直接相关的信息
+2. 保留具体的时间、应用名、关键内容
+3. 以简洁的要点形式输出
+4. 如果这批记录与问题无关，输出"无相关信息"
+5. 不要编造信息，只基于记录内容"""
+                ),
+                LLMMessage(
+                    role="user",
+                    content=f"""用户问题：{question}
+
+屏幕记录（第 {batch_idx + 1} 批，共 {len(batch_events)} 条）：
+
+{batch_context}
+
+请提取与问题相关的关键信息："""
+                )
+            ]
+            
+            try:
+                response = await llm.generate_text(extract_messages, temperature=0.3, max_tokens=1000)
+                batch_summary = response.content.strip()
+                
+                if batch_summary and "无相关信息" not in batch_summary:
+                    batch_summaries.append({
+                        "batch": batch_idx + 1,
+                        "summary": batch_summary,
+                        "time_range": f"{batch_events[-1].timestamp.strftime('%H:%M')} - {batch_events[0].timestamp.strftime('%H:%M')}"
+                    })
+                
+                yield {
+                    "type": "thought",
+                    "step": "batch_analysis",
+                    "content": {
+                        "message": f"✓ 第 {batch_idx + 1} 批分析完成",
+                        "batch": batch_idx + 1,
+                        "found_relevant": "无相关信息" not in batch_summary
+                    },
+                    "timestamp": time.time()
+                }
+                
+            except Exception as e:
+                print(f"[SearchAgent] Batch {batch_idx + 1} analysis failed: {e}")
+                continue
+        
+        # 第二轮：基于汇总做最终分析
+        yield {
+            "type": "thought",
+            "step": "synthesis",
+            "content": {
+                "message": f"正在综合 {len(batch_summaries)} 批次的分析结果...",
+                "relevant_batches": len(batch_summaries)
+            },
+            "timestamp": time.time()
+        }
+        
+        if not batch_summaries:
+            yield {
+                "type": "answer",
+                "content": "分析完所有记录后，没有找到与您问题直接相关的信息。请尝试使用更具体的关键词。",
+                "timestamp": time.time()
+            }
+            return
+        
+        # 构建汇总上下文
+        synthesis_context = "\n\n".join([
+            f"【批次 {s['batch']}】时间段: {s['time_range']}\n{s['summary']}"
+            for s in batch_summaries
+        ])
+        
+        yield {
+            "type": "thought",
+            "step": "generation",
+            "content": {"message": "正在生成最终回答..."},
+            "timestamp": time.time()
+        }
+        
+        # 生成最终答案
+        async for msg in self._generate_answer_stream(
+            question=question,
+            context=synthesis_context,
+            search_intent=search_intent,
+            event_count=len(events),
+            is_synthesized=True
+        ):
+            yield msg
+    
+    async def _generate_answer_stream(
+        self,
+        question: str,
+        context: str,
+        search_intent: str,
+        event_count: int,
+        is_synthesized: bool = False
+    ):
+        """流式生成最终答案"""
+        import time
+        
+        llm = self.llm_factory.get_provider()
+        
+        intent_prompts = {
+            "find_activity": "请基于记录，准确描述用户在做什么活动。",
+            "find_content": "请找出记录中与问题相关的具体内容。",
+            "find_app": "请列出相关的应用程序及使用情况。",
+            "summarize": "请对这段时间的活动进行概括总结。",
+            "general": "请根据记录回答用户的问题。"
+        }
+        
+        intent_instruction = intent_prompts.get(search_intent, intent_prompts["general"])
+        
+        if is_synthesized:
+            system_content = f"""你是 EchoFlow 的智能助手，帮助用户回忆和分析他们的屏幕活动历史。
+
+以下是从 {event_count} 条屏幕记录中分批提取的关键信息汇总。
+
+{intent_instruction}
+
+回答要求：
+1. 综合所有批次的信息，给出完整的回答
+2. 如果有具体的时间、应用、内容，要明确指出
+3. 按时间顺序或重要性组织回答
+4. 使用中文回答"""
+        else:
+            system_content = f"""你是 EchoFlow 的智能助手，帮助用户回忆和分析他们的屏幕活动历史。
+
+{intent_instruction}
+
+回答要求：
+1. 简洁准确，直接回答问题
+2. 如果有具体的时间、应用、内容，要明确指出
+3. 如果信息不足以完全回答，诚实说明并给出已知信息
+4. 使用中文回答"""
+        
+        messages = [
+            LLMMessage(role="system", content=system_content),
+            LLMMessage(
+                role="user",
+                content=f"""{"汇总信息" if is_synthesized else "相关屏幕记录"}（基于 {event_count} 条记录）：
+
+{context}
+
+---
+问题：{question}
+
+请回答："""
+            )
+        ]
+        
+        try:
+            async for chunk in llm.generate_text_stream(messages, temperature=0.5, max_tokens=2000):
+                yield {
+                    "type": "answer",
+                    "content": chunk,
+                    "timestamp": time.time()
+                }
+        except Exception as e:
+            print(f"[SearchAgent] Stream generation failed: {e}")
+            # 降级到非流式
+            try:
+                response = await llm.generate_text(messages, temperature=0.5, max_tokens=2000)
+                yield {
+                    "type": "answer",
+                    "content": response.content,
+                    "timestamp": time.time()
+                }
+            except Exception as e2:
+                print(f"[SearchAgent] Fallback generation also failed: {e2}")
+                yield {
+                    "type": "answer",
+                    "content": f"分析了 {event_count} 条记录，但生成回答时出错。请重试。",
+                    "timestamp": time.time()
+                }
     
     async def _analyze_question(self, question: str) -> Dict[str, Any]:
         """

@@ -258,11 +258,15 @@ class OpenAICompatProvider(BaseLLMProvider):
                             if not line:
                                 continue
                             
+                            # 调试：打印收到的每一行
+                            print(f"[OpenAICompatProvider] Stream line: {line[:200]}...")
+                            
                             # 处理 SSE 格式: data:{...} 或 data: {...}
                             data_str = None
                             if line.startswith("data:"):
                                 data_str = line[5:].strip()  # 去掉 "data:" 前缀
                                 if data_str == "[DONE]":
+                                    print(f"[OpenAICompatProvider] Received [DONE]")
                                     break
                             elif line.startswith("{"):
                                 # 直接的 JSON
@@ -278,12 +282,13 @@ class OpenAICompatProvider(BaseLLMProvider):
                                     content = delta.get("content", "")
                                     if content:  # 只有有内容时才 yield
                                         chunk_count += 1
+                                        print(f"[OpenAICompatProvider] Chunk {chunk_count}: len={len(content)}, content={content[:50]}...")
                                         yield content
                             except json.JSONDecodeError as e:
                                 print(f"[OpenAICompatProvider] JSON decode error: {e}, line: {line[:100]}")
                                 continue
                         
-                        print(f"[OpenAICompatProvider] Stream finished: {chunk_count} chunks")
+                        print(f"[OpenAICompatProvider] Stream finished: {chunk_count} chunks total")
                         return
                         
                 except httpx.HTTPStatusError as e:
