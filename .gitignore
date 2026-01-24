@@ -76,8 +76,6 @@ echoflow_desktop/out/
 echoflow_desktop/release/
 
 # ===== 客户端安装包（不提交大文件）=====
-downloads/*.dmg
-downloads/*.exe
 downloads/*.AppImage
 downloads/*.deb
 downloads/*.zip
