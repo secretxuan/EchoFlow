@@ -86,3 +86,5 @@ coverage/
 .ftp
 *.pem
 *.key
+.codebuddy
+
