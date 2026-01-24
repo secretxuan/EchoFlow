@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = ""  # 自定义服务必填
     EMBEDDING_BASE_URL: Optional[str] = None  # 留空则使用 LLM_BASE_URL
     EMBEDDING_DIMENSION: int = 768  # 向量维度，需与模型匹配
+
+    # ===== 去重配置 =====
+    PHASH_DISTANCE_THRESHOLD: int = 8  # pHash 汉明距离阈值，越小越严格
+    PHASH_LOOKBACK_MINUTES: int = 10  # 在近多少分钟内查重
+    MAX_RECENT_EVENTS_FOR_DEDUP: int = 200  # 查重时最多检索的最近事件数
     
     # ===== JWT 配置 =====
     JWT_SECRET_KEY: str = Field(default="jwt-secret-change-in-production")

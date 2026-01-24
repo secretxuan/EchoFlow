@@ -114,6 +114,18 @@ class IEventRepository(ABC):
         """根据图片指纹查找事件（用于去重）"""
         pass
 
+    @abstractmethod
+    async def find_similar_phash(
+        self,
+        user_id: UUID,
+        p_hash: str,
+        max_distance: int = 8,
+        lookback_minutes: int = 10,
+        limit: int = 200
+    ) -> Optional[Event]:
+        """按汉明距离查找相似的 pHash 事件，用于模糊去重"""
+        pass
+
 
 class IReportRepository(ABC):
     """日报仓储接口"""

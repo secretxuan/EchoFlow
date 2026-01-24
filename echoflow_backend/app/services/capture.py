@@ -7,6 +7,7 @@ from typing import Optional
 from uuid import UUID
 import hashlib
 
+from app.core.config import settings
 from app.core.exceptions import BadRequestException, NotFoundException
 from app.domain.models import Event
 from app.infrastructure.repositories import EventRepository
@@ -45,12 +46,23 @@ class CaptureService:
         上传帧/截图
         包含智能去重逻辑和 AI 视觉分析
         """
-        # 如果提供了 pHash，检查是否重复
+        # 如果提供了 pHash，检查是否重复（相似度阈值）
         if p_hash:
+            # 先精确匹配
             existing = await self.event_repo.find_by_phash(user_id, p_hash)
             if existing:
-                # 画面相似，跳过上传
                 return existing
+
+            # 再按汉明距离模糊匹配，避免轻微抖动导致重复入库
+            similar = await self.event_repo.find_similar_phash(
+                user_id=user_id,
+                p_hash=p_hash,
+                max_distance=settings.PHASH_DISTANCE_THRESHOLD,
+                lookback_minutes=settings.PHASH_LOOKBACK_MINUTES,
+                limit=settings.MAX_RECENT_EVENTS_FOR_DEDUP,
+            )
+            if similar:
+                return similar
         
         # 生成文件路径
         date_path = timestamp.strftime("%Y/%m/%d")

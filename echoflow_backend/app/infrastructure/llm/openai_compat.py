@@ -10,6 +10,7 @@
 5. 详细的请求/响应日志
 """
 from typing import List, Optional, AsyncIterator
+import asyncio
 import httpx
 import json
 import base64
@@ -313,59 +314,89 @@ class OpenAICompatProvider(BaseLLMProvider):
         text: str,
         model: Optional[str] = None
     ) -> EmbeddingResponse:
-        """生成文本向量"""
+        """生成文本向量，带重试"""
         model_name = self.get_embedding_model(model)
         start_time = time.time()
-        
-        try:
-            payload = {
-                "model": model_name,
-                "input": text
-            }
-            
-            print(f"[OpenAICompatProvider] Embedding: model={model_name}, text_len={len(text)}")
-            
-            response = await self._try_request("POST", "/embeddings", json=payload)
-            
-            elapsed = time.time() - start_time
-            
-            if response.status_code != 200:
+        max_retries = 3
+        backoff = 1.5  # 秒
+
+        for attempt in range(max_retries):
+            try:
+                payload = {
+                    "model": model_name,
+                    "input": text
+                }
+
+                print(f"[OpenAICompatProvider] Embedding: model={model_name}, text_len={len(text)}")
+
+                response = await self._try_request("POST", "/embeddings", json=payload)
+
+                elapsed = time.time() - start_time
+
+                if response.status_code == 200:
+                    data = response.json()
+
+                    # 验证响应格式
+                    if "data" not in data or len(data["data"]) == 0:
+                        raise LLMProviderException(
+                            provider=self.provider_name,
+                            message=f"Invalid embedding response: {str(data)[:200]}"
+                        )
+
+                    embedding = data["data"][0]["embedding"]
+                    print(f"[OpenAICompatProvider] Embedding: dim={len(embedding)}, elapsed={elapsed:.2f}s")
+
+                    return EmbeddingResponse(
+                        embedding=embedding,
+                        model=data.get("model", model_name),
+                        usage=data.get("usage")
+                    )
+
                 error_text = response.text[:500] if response.text else "No error text"
+                retryable = response.status_code >= 500 or response.status_code == 429
                 print(f"[OpenAICompatProvider] Embedding HTTP {response.status_code}: {error_text}")
+
+                if retryable and attempt < max_retries - 1:
+                    wait = backoff * (attempt + 1)
+                    print(f"[OpenAICompatProvider] Embedding retry {attempt + 1}/{max_retries - 1} after {wait:.2f}s")
+                    await asyncio.sleep(wait)
+                    continue
+
                 raise LLMProviderException(
                     provider=self.provider_name,
                     message=f"Embedding HTTP {response.status_code}: {error_text}"
                 )
-            
-            data = response.json()
-            
-            # 验证响应格式
-            if "data" not in data or len(data["data"]) == 0:
+
+            except (httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadTimeout) as e:
+                if attempt < max_retries - 1:
+                    wait = backoff * (attempt + 1)
+                    print(f"[OpenAICompatProvider] Embedding network error, retry {attempt + 1}/{max_retries - 1} after {wait:.2f}s: {e}")
+                    await asyncio.sleep(wait)
+                    continue
                 raise LLMProviderException(
                     provider=self.provider_name,
-                    message=f"Invalid embedding response: {str(data)[:200]}"
+                    message=f"Embedding network error: {e}"
                 )
-            
-            embedding = data["data"][0]["embedding"]
-            print(f"[OpenAICompatProvider] Embedding: dim={len(embedding)}, elapsed={elapsed:.2f}s")
-            
-            return EmbeddingResponse(
-                embedding=embedding,
-                model=data.get("model", model_name),
-                usage=data.get("usage")
-            )
-            
-        except httpx.TimeoutException as e:
-            print(f"[OpenAICompatProvider] Embedding timeout: {e}")
-            raise LLMProviderException(
-                provider=self.provider_name,
-                message=f"Embedding request timeout: {e}"
-            )
-        except LLMProviderException:
-            raise
-        except Exception as e:
-            print(f"[OpenAICompatProvider] Embedding error: {type(e).__name__}: {e}")
-            raise LLMProviderException(provider=self.provider_name, message=str(e))
+
+            except httpx.TimeoutException as e:
+                if attempt < max_retries - 1:
+                    wait = backoff * (attempt + 1)
+                    print(f"[OpenAICompatProvider] Embedding timeout, retry {attempt + 1}/{max_retries - 1} after {wait:.2f}s: {e}")
+                    await asyncio.sleep(wait)
+                    continue
+                raise LLMProviderException(
+                    provider=self.provider_name,
+                    message=f"Embedding request timeout: {e}"
+                )
+
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    wait = backoff * (attempt + 1)
+                    print(f"[OpenAICompatProvider] Embedding unexpected error, retry {attempt + 1}/{max_retries - 1} after {wait:.2f}s: {type(e).__name__}: {e}")
+                    await asyncio.sleep(wait)
+                    continue
+                print(f"[OpenAICompatProvider] Embedding error: {type(e).__name__}: {e}")
+                raise LLMProviderException(provider=self.provider_name, message=str(e))
     
     async def generate_embeddings_batch(
         self,

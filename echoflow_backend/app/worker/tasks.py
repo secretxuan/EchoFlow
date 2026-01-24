@@ -12,6 +12,7 @@ from app.worker.celery_app import celery_app
 from app.infrastructure.database import get_async_session_context
 from app.infrastructure.repositories import EventRepository, ReportRepository, UserRepository, OTPRepository
 from app.infrastructure.llm import LLMProviderFactory
+from app.core.exceptions import LLMProviderException
 from app.infrastructure.storage import MinIOStorage
 from app.agents import DailyReportGenerator
 
@@ -91,7 +92,10 @@ def process_embedding(self, event_id: str):
             
             # 生成 embedding
             embedding_provider = llm_factory.get_embedding_provider()
-            result = await embedding_provider.generate_embedding(text)
+            try:
+                result = await embedding_provider.generate_embedding(text)
+            except LLMProviderException as e:
+                return {"status": "error", "message": str(e)}
             
             # 更新事件
             await event_repo.update_embedding(event.id, result.embedding)

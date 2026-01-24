@@ -1,7 +1,7 @@
 """
 事件/帧仓储实现
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import List, Optional
 from uuid import UUID
 
@@ -168,6 +168,50 @@ class EventRepository(IEventRepository):
             .limit(1)
         )
         return result.scalar_one_or_none()
+
+    async def find_similar_phash(
+        self,
+        user_id: UUID,
+        p_hash: str,
+        max_distance: int = 8,
+        lookback_minutes: int = 10,
+        limit: int = 200
+    ) -> Optional[Event]:
+        """按汉明距离查找相似 pHash，用于模糊去重"""
+        cutoff = datetime.utcnow() - timedelta(minutes=lookback_minutes)
+
+        result = await self.session.execute(
+            select(Event)
+            .where(Event.user_id == user_id)
+            .where(Event.p_hash.is_not(None))
+            .where(Event.timestamp >= cutoff)
+            .order_by(Event.timestamp.desc())
+            .limit(limit)
+        )
+        candidates = list(result.scalars().all())
+
+        def _hamming(a: str, b: str) -> int:
+            try:
+                return bin(int(a, 16) ^ int(b, 16)).count("1")
+            except Exception:
+                # 如果不是 hex，退回按字符位比较
+                max_len = max(len(a), len(b))
+                a_padded = a.ljust(max_len, "0")
+                b_padded = b.ljust(max_len, "0")
+                return sum(ch1 != ch2 for ch1, ch2 in zip(a_padded, b_padded))
+
+        best_match = None
+        best_distance = None
+
+        for event in candidates:
+            if not event.p_hash:
+                continue
+            dist = _hamming(p_hash, event.p_hash)
+            if dist <= max_distance and (best_distance is None or dist < best_distance):
+                best_match = event
+                best_distance = dist
+
+        return best_match
     
     async def keyword_search(
         self,
