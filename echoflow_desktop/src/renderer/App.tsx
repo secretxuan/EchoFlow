@@ -48,7 +48,7 @@ interface Report {
 interface DailySummary {
   total_captures: number
   active_hours: number
-  top_apps: { app: string; duration: number }[]
+  top_apps: { app: string; app_name?: string; duration: number }[]
 }
 
 // ===== 页面类型 =====
@@ -422,9 +422,11 @@ function App() {
 
   // ===== 主应用界面 =====
   return (
-    <div className="app-container">
-      {/* 侧边栏 */}
-      <aside className="sidebar">
+    <>
+      <div className="window-drag-bar" />
+      <div className="app-container">
+        {/* 侧边栏 */}
+        <aside className="sidebar">
         <div className="sidebar-logo">
           <Icons.Star />
           <span>EchoFlow</span>
@@ -458,6 +460,7 @@ function App() {
         {currentPage === 'settings' && <SettingsPage settings={settings} onSettingsChange={loadSettings} />}
       </main>
     </div>
+    </>
   )
 }
 
@@ -833,6 +836,7 @@ function SearchPage() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
   const [showSidebar, setShowSidebar] = useState(true)
   const [loadingSessions, setLoadingSessions] = useState(true)
+  const [loadingSession, setLoadingSession] = useState(false)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
@@ -853,6 +857,12 @@ function SearchPage() {
 
   // 加载会话消息
   const loadSessionMessages = useCallback(async (sessionId: string) => {
+    setLoadingSession(true)
+    setCurrentSessionId(sessionId)
+    setMessages([])
+    setCurrentThought('')
+    setLoading(false)
+
     try {
       const data = await window.electronAPI.apiRequest({
         method: 'GET',
@@ -869,20 +879,24 @@ function SearchPage() {
       }))
       
       setMessages(msgs)
-      setCurrentSessionId(sessionId)
       setError(null)
     } catch (e) {
       console.error('[Search] Failed to load session:', e)
+    } finally {
+      setLoadingSession(false)
     }
   }, [])
-
+  
   // 创建新会话
   const createNewSession = useCallback(() => {
     setCurrentSessionId(null)
     setMessages([])
     setQuery('')
     setError(null)
+    setCurrentThought('')
+    setLoading(false)
   }, [])
+
 
   // 删除会话
   const deleteSession = useCallback(async (sessionId: string, e: React.MouseEvent) => {
@@ -1188,7 +1202,12 @@ function SearchPage() {
         
         {/* 消息区域 */}
         <div className="messages-container">
-          {messages.length === 0 ? (
+          {loadingSession ? (
+            <div className="empty-state">
+              <div className="spinner small" />
+              <p style={{ marginTop: 12 }}>正在切换对话...</p>
+            </div>
+          ) : messages.length === 0 ? (
             <div className="empty-state">
               <Icons.Sparkles />
               <h3>开始对话</h3>

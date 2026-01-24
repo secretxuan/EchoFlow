@@ -332,8 +332,20 @@ class ChatAgent:
         """
         执行检索
         """
-        keywords = intent.get("keywords", [])
+        keywords = intent.get("keywords", []) or []
         time_range = intent.get("time_range")
+
+        # 兜底时间解析：LLM 未识别时，补充过去1小时/若干小时的规则
+        if not time_range:
+            lowered_query = query.lower()
+            if any(key in lowered_query for key in ["过去一个小时", "过去一小时", "最近一小时", "最近1小时", "past hour", "last hour"]):
+                time_range = {"type": "relative", "value": "past_1h"}
+            elif any(key in lowered_query for key in ["过去两小时", "过去2小时", "最近两小时", "最近2小时", "past 2 hours", "last 2 hours"]):
+                time_range = {"type": "relative", "value": "past_2h"}
+
+        # 如果没有关键词，直接用完整问题做向量检索
+        if not keywords:
+            keywords = [query]
         
         # 解析时间范围
         start_time, end_time = self._parse_time_range(time_range)
@@ -403,6 +415,9 @@ class ChatAgent:
                 today_start - timedelta(days=now.weekday() + 7),
                 today_start - timedelta(days=now.weekday()) - timedelta(seconds=1)
             ),
+            "past_1h": (now - timedelta(hours=1), now),
+            "past_2h": (now - timedelta(hours=2), now),
+            "past_24h": (now - timedelta(hours=24), now),
         }
         
         result = time_mappings.get(value)

@@ -540,12 +540,29 @@ app.whenReady().then(async () => {
 
 // 所有窗口关闭时
 app.on('window-all-closed', () => {
-  // 保持应用运行（托盘应用）
+  // 关闭最后一个窗口时自动暂停录制，避免后台无感继续
+  if (store.get('isRecording')) {
+    store.set('isRecording', false)
+    captureService?.stop()
+    updateTrayMenu()
+  }
 })
 
 // 应用退出前清理
 app.on('before-quit', () => {
   isQuitting = true
+  // 确保彻底停止录制并清除自动恢复标记
+  if (store.get('isRecording')) {
+    store.set('isRecording', false)
+  }
+  captureService?.stop()
+})
+
+// 兜底: quit 事件也清理
+app.on('quit', () => {
+  if (store.get('isRecording')) {
+    store.set('isRecording', false)
+  }
   captureService?.stop()
 })
 

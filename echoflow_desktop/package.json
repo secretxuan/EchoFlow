@@ -28,16 +28,25 @@
       "node_modules/**/*"
     ],
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "icon": "assets/icon.icns",
       "category": "public.app-category.productivity"
     },
     "win": {
-      "target": ["nsis", "portable"],
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "assets/icon.ico"
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "icon": "assets/icon.png",
       "category": "Utility"
     }
@@ -46,13 +55,15 @@
     "axios": "^1.6.7",
     "electron-store": "^8.1.0",
     "form-data": "^4.0.0",
-    "screenshot-desktop": "^1.15.0",
-    "tesseract.js": "^5.0.4",
     "image-hash": "^5.3.1",
-    "sharp": "^0.33.2"
+    "screenshot-desktop": "^1.15.0",
+    "sharp": "^0.33.2",
+    "tesseract.js": "^5.0.4"
   },
   "devDependencies": {
     "@types/node": "^20.11.16",
+    "@types/react": "^19.2.9",
+    "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^4.2.1",
     "concurrently": "^8.2.2",
     "electron": "^28.2.1",
@@ -63,4 +74,3 @@
     "vite": "^5.1.0"
   }
 }
-

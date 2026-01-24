@@ -52,6 +52,7 @@ export default function SearchPage() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null)
   const [showSidebar, setShowSidebar] = useState(true)
   const [loadingSessions, setLoadingSessions] = useState(true)
+  const [loadingSession, setLoadingSession] = useState(false)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
   
@@ -69,6 +70,18 @@ export default function SearchPage() {
   
   // 加载会话消息
   const loadSessionMessages = useCallback(async (sessionId: string) => {
+    // 切换会话前中止正在进行的流式请求，避免写入旧会话
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
+
+    setLoadingSession(true)
+    setCurrentSessionId(sessionId)
+    setMessages([])
+    setCurrentThought('')
+    setLoading(false)
+
     try {
       const response = await api.get(`/search/sessions/${sessionId}`)
       const sessionData = response.data
@@ -83,17 +96,24 @@ export default function SearchPage() {
       }))
       
       setMessages(msgs)
-      setCurrentSessionId(sessionId)
     } catch (error) {
       console.error('[Search] Failed to load session:', error)
+    } finally {
+      setLoadingSession(false)
     }
   }, [])
   
   // 创建新会话
   const createNewSession = useCallback(async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
     setCurrentSessionId(null)
     setMessages([])
     setQuery('')
+    setCurrentThought('')
+    setLoading(false)
   }, [])
   
   // 删除会话
@@ -449,7 +469,11 @@ export default function SearchPage() {
         {/* 消息区域 */}
         <Card className="flex-1 flex flex-col overflow-hidden m-4 mb-0">
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {messages.length === 0 ? (
+            {loadingSession ? (
+              <div className="h-full flex items-center justify-center text-text-secondary">
+                <Loader2 className="w-6 h-6 animate-spin mr-2" /> 正在切换对话...
+              </div>
+            ) : messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center">
                 <div className="w-16 h-16 rounded-2xl bg-primary/20 flex items-center justify-center mb-4">
                   <Sparkles className="w-8 h-8 text-primary" />

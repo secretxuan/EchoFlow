@@ -291,10 +291,23 @@ body {
   to { transform: rotate(360deg); }
 }
 
+/* ===== Window Drag Bar ===== */
+.window-drag-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  -webkit-app-region: drag;
+  background: transparent;
+  z-index: 1000;
+}
+
 /* ===== App Container ===== */
 .app-container {
   display: flex;
   height: 100vh;
+  padding-top: 28px;
 }
 
 /* ===== Sidebar ===== */
