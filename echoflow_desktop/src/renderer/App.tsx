@@ -244,7 +244,7 @@ const Icons = {
 function App() {
   const [status, setStatus] = useState<Status>({ isRecording: false, privacyMode: false, isLoggedIn: false })
   const [currentPage, setCurrentPage] = useState<Page>('home')
-  const [settings, setSettings] = useState<Settings>({ apiBaseUrl: 'http://localhost/api/v1', captureInterval: 5000, llmApiKey: '', llmBaseUrl: '', llmModel: '', visionModel: '' })
+  const [settings, setSettings] = useState<Settings>({ apiBaseUrl: 'http://111.231.174.58/api/v1', captureInterval: 5000, llmApiKey: '', llmBaseUrl: '', llmModel: '', visionModel: '' })
   
   // 登录状态
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
@@ -1662,7 +1662,7 @@ function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSe
                 onChange={(e) => setLocalSettings(prev => ({ ...prev, apiBaseUrl: e.target.value }))}
               />
             </div>
-            <span className="setting-hint">仅在自托管部署时需要修改，默认 http://localhost/api/v1</span>
+            <span className="setting-hint">仅在自托管部署时需要修改，默认 http://111.231.174.58/api/v1</span>
           </div>
         )}
 

@@ -16,7 +16,7 @@ let isQuitting = false
 // 配置存储
 const store = new Store<StoreSchema>({
   defaults: {
-    apiBaseUrl: 'http://localhost/api/v1',  // Docker 部署后通过 nginx 代理
+    apiBaseUrl: 'http://111.231.174.58/api/v1',  // 公网反代入口
     accessToken: '',
     refreshToken: '',
     captureInterval: 5000, // 5秒
@@ -289,7 +289,7 @@ function setupIPC() {
 
   // API 登录（通过主进程发起请求，避免 CORS）
   ipcMain.handle('api-login', async (_, { email, password }) => {
-    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const baseUrl = store.get('apiBaseUrl') || 'http://111.231.174.58/api/v1'
     const loginUrl = `${baseUrl}/auth/login`
     
     console.log('[API] Login attempt to:', loginUrl)
@@ -338,7 +338,7 @@ function setupIPC() {
   
   // 重置 API 地址为默认值
   ipcMain.handle('reset-api-url', () => {
-    const defaultUrl = 'http://localhost/api/v1'
+    const defaultUrl = 'http://111.231.174.58/api/v1'
     store.set('apiBaseUrl', defaultUrl)
     console.log('[Settings] Reset API URL to:', defaultUrl)
     return defaultUrl
@@ -391,7 +391,7 @@ function setupIPC() {
   
   // 注册账号
   ipcMain.handle('api-register', async (_, { email, password, nickname }) => {
-    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const baseUrl = store.get('apiBaseUrl') || 'http://111.231.174.58/api/v1'
     const registerUrl = `${baseUrl}/auth/register`
     
     console.log('[API] Register attempt to:', registerUrl)
@@ -420,7 +420,7 @@ function setupIPC() {
   
   // 通用 API 请求
   ipcMain.handle('api-request', async (_, { method, endpoint, body }) => {
-    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const baseUrl = store.get('apiBaseUrl') || 'http://111.231.174.58/api/v1'
     const accessToken = store.get('accessToken')
     const url = `${baseUrl}${endpoint}`
     
