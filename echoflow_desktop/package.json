@@ -64,7 +64,11 @@
         }
       ],
       "icon": "assets/icon.ico",
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "asarUnpack": [
+        "node_modules/sharp/**/*",
+        "node_modules/@img/**/*"
+      ]
     },
     "linux": {
       "target": [
