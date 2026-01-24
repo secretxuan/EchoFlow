@@ -10,7 +10,9 @@
     "build": "npm run clean && npm run build:main && npm run build:renderer",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
+    "rebuild": "electron-rebuild",
     "clean": "rm -rf dist",
+    "postinstall": "electron-builder install-app-deps",
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
@@ -31,12 +33,19 @@
       "node_modules/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*"
+    ],
     "artifactName": "${productName}-${version}.${ext}",
     "mac": {
       "target": [
         {
           "target": "dmg",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "icon": "assets/icon.icns",
@@ -49,7 +58,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "assets/icon.ico",
@@ -70,10 +81,11 @@
     "form-data": "^4.0.0",
     "image-hash": "^5.3.1",
     "screenshot-desktop": "^1.15.0",
-    "sharp": "^0.33.2",
+    "sharp": "^0.33.5",
     "tesseract.js": "^5.0.4"
   },
   "devDependencies": {
+    "@electron/rebuild": "^4.0.2",
     "@types/node": "^20.11.16",
     "@types/react": "^19.2.9",
     "@types/react-dom": "^19.2.3",

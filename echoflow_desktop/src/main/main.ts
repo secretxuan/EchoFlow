@@ -32,6 +32,14 @@ const store = new Store<StoreSchema>({
   }
 })
 
+// 配置迁移：自动更新旧的 localhost 地址
+const currentApiUrl = store.get('apiBaseUrl') as string
+if (currentApiUrl && currentApiUrl.includes('localhost')) {
+  const newUrl = 'http://111.231.174.58/api/v1'
+  console.log('[Config Migration] Updating API URL from', currentApiUrl, 'to', newUrl)
+  store.set('apiBaseUrl', newUrl)
+}
+
 // 全局变量
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null

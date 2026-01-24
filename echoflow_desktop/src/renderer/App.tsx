@@ -1549,6 +1549,16 @@ function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSe
     setLocalSettings(prev => ({ ...prev, llmApiKey: '', llmBaseUrl: '', llmModel: '', visionModel: '' }))
   }
 
+  const handleResetApiUrl = async () => {
+    try {
+      const defaultUrl = await window.electron.resetApiUrl()
+      setLocalSettings(prev => ({ ...prev, apiBaseUrl: defaultUrl }))
+      alert(`API地址已重置为: ${defaultUrl}`)
+    } catch (e) {
+      console.error('Failed to reset API URL:', e)
+    }
+  }
+
   return (
     <div className="settings-page">
       <header className="page-header">
@@ -1661,6 +1671,9 @@ function SettingsPage({ settings, onSettingsChange }: { settings: Settings; onSe
                 value={localSettings.apiBaseUrl}
                 onChange={(e) => setLocalSettings(prev => ({ ...prev, apiBaseUrl: e.target.value }))}
               />
+              <button className="btn-secondary" onClick={handleResetApiUrl} style={{ marginLeft: '8px' }}>
+                重置
+              </button>
             </div>
             <span className="setting-hint">仅在自托管部署时需要修改，默认 http://111.231.174.58/api/v1</span>
           </div>
