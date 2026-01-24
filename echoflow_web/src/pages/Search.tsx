@@ -142,6 +142,23 @@ export default function SearchPage() {
   }, [messages, currentThought])
   
   // 流式搜索
+  const handleStopStreaming = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
+    setLoading(false)
+    setCurrentThought('')
+    setMessages((prev) => {
+      const newMsgs = [...prev]
+      const lastMsg = newMsgs[newMsgs.length - 1]
+      if (lastMsg && lastMsg.type === 'assistant') {
+        lastMsg.isStreaming = false
+      }
+      return newMsgs
+    })
+  }, [])
+
   const handleStreamSearch = useCallback(async (userMessage: string) => {
     const userMsgId = `user-${Date.now()}`
     const assistantMsgId = `assistant-${Date.now()}`
@@ -607,13 +624,23 @@ export default function SearchPage() {
                 placeholder="和我对话，或者问我关于屏幕历史的问题..."
                 className="flex-1 px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-text-primary placeholder:text-text-muted focus:outline-none focus:border-primary"
               />
-              <Button
-                onClick={handleSearch}
-                disabled={!query.trim() || loading}
-                icon={<Send className="w-4 h-4" />}
-              >
-                发送
-              </Button>
+              {loading ? (
+                <Button
+                  onClick={handleStopStreaming}
+                  variant="secondary"
+                  icon={<Loader2 className="w-4 h-4 animate-spin" />}
+                >
+                  终止
+                </Button>
+              ) : (
+                <Button
+                  onClick={handleSearch}
+                  disabled={!query.trim() || loading}
+                  icon={<Send className="w-4 h-4" />}
+                >
+                  发送
+                </Button>
+              )}
             </div>
           </div>
         </Card>

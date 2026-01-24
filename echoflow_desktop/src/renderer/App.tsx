@@ -839,6 +839,7 @@ function SearchPage() {
   const [loadingSession, setLoadingSession] = useState(false)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const searchAbortRef = useRef<AbortController | null>(null)
 
   // 加载会话列表
   const loadSessions = useCallback(async () => {
@@ -926,6 +927,23 @@ function SearchPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, currentThought])
 
+  const stopStreaming = useCallback(() => {
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort()
+      searchAbortRef.current = null
+    }
+    setLoading(false)
+    setCurrentThought('')
+    setMessages(prev => {
+      const newMsgs = [...prev]
+      const lastMsg = newMsgs[newMsgs.length - 1]
+      if (lastMsg && lastMsg.role === 'assistant') {
+        lastMsg.isStreaming = false
+      }
+      return newMsgs
+    })
+  }, [])
+
   const handleSearch = async () => {
     if (!query.trim() || loading) return
     
@@ -965,6 +983,7 @@ function SearchPage() {
       }
       
       // 调用流式接口
+      const abortController = new AbortController()
       const response = await fetch(`${settings.apiBaseUrl}/search/ask/stream`, {
         method: 'POST',
         headers: {
@@ -974,8 +993,10 @@ function SearchPage() {
         body: JSON.stringify({
           question: userMessage,
           session_id: currentSessionId || undefined
-        })
+        }),
+        signal: abortController.signal
       })
+      searchAbortRef.current = abortController
       
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`)
@@ -1101,6 +1122,10 @@ function SearchPage() {
       }
       
     } catch (e: any) {
+      if (e?.name === 'AbortError') {
+        // 用户主动终止
+        return
+      }
       console.error('[Search] Stream error:', e)
       let errorMsg = '搜索失败'
       if (e.message) {
@@ -1120,6 +1145,7 @@ function SearchPage() {
     } finally {
       setLoading(false)
       setCurrentThought('')
+      searchAbortRef.current = null
     }
   }
 
@@ -1310,9 +1336,15 @@ function SearchPage() {
               onKeyDown={handleKeyDown}
               placeholder="和我对话，或者问我关于屏幕历史的问题..."
             />
-            <button onClick={handleSearch} disabled={!query.trim() || loading}>
-              {loading ? <div className="spinner small" /> : <Icons.Send />}
-            </button>
+            {loading ? (
+              <button onClick={stopStreaming} className="btn-ghost">
+                <div className="spinner small" /> 终止
+              </button>
+            ) : (
+              <button onClick={handleSearch} disabled={!query.trim() || loading}>
+                <Icons.Send />
+              </button>
+            )}
           </div>
         </div>
       </div>
