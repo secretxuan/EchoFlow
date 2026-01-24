@@ -122,22 +122,35 @@ class ChatAgent:
             }
         
         # 4. 生成回答
-        yield {
-            "type": "thought",
-            "step": "generation",
-            "content": {"message": "正在生成回答..."},
-            "timestamp": time.time()
-        }
-        
         answer_content = ""
-        async for chunk in self._generate_response_stream(
-            message=message,
-            history_context=history_context,
-            retrieval_context=retrieval_context,
-            intent=intent
-        ):
-            answer_content += chunk.get("content", "")
-            yield chunk
+        skip_generation = False
+        
+        if intent.get("needs_retrieval", False) and len(related_events) == 0:
+            no_record_msg = "抱歉，没有找到与您问题相关的屏幕记录。请尝试更具体的关键词或调整时间范围。"
+            answer_content = no_record_msg
+            yield {
+                "type": "answer",
+                "content": no_record_msg,
+                "timestamp": time.time()
+            }
+            skip_generation = True
+        
+        if not skip_generation:
+            yield {
+                "type": "thought",
+                "step": "generation",
+                "content": {"message": "正在生成回答..."},
+                "timestamp": time.time()
+            }
+            
+            async for chunk in self._generate_response_stream(
+                message=message,
+                history_context=history_context,
+                retrieval_context=retrieval_context,
+                intent=intent
+            ):
+                answer_content += chunk.get("content", "")
+                yield chunk
         
         # 5. 保存消息到数据库
         # 保存用户消息
@@ -241,6 +254,9 @@ class ChatAgent:
 - "昨天/昨日" -> {{"type":"relative","value":"yesterday"}}
 - "这周/本周" -> {{"type":"relative","value":"this_week"}}
 - "上周" -> {{"type":"relative","value":"last_week"}}
+- "过去/最近一小时"、"1小时内"、"最近60分钟" -> {{"type":"relative","value":"past_1h"}}
+- "过去/最近两小时"、"2小时内"、"最近120分钟" -> {{"type":"relative","value":"past_2h"}}
+- "过去/最近24小时"、"一天内" -> {{"type":"relative","value":"past_24h"}}
 - 无时间词 -> null
 
 只输出JSON，不要其他内容。"""
@@ -280,6 +296,31 @@ class ChatAgent:
             if "keywords" not in result:
                 result["keywords"] = []
             
+            # 兜底强化：小时级时间短语强制检索并补齐 time_range
+            lowered_msg = message.lower()
+            time_range = result.get("time_range")
+            one_hour_keys = ["过去一个小时", "过去一小时", "最近一个小时", "最近一小时", "最近1小时", "1小时内", "一个小时内", "一小时内", "近一小时", "这一小时", "这一个小时", "过去60分钟", "最近60分钟", "60分钟内", "past hour", "last hour", "past 1 hour", "last 1 hour"]
+            two_hour_keys = ["过去两小时", "过去2小时", "最近两小时", "最近2小时", "2小时内", "两个小时内", "两小时内", "120分钟", "past 2 hours", "last 2 hours"]
+            day_keys = ["过去24小时", "最近24小时", "24小时内", "一天内", "past 24 hours", "last 24 hours"]
+            
+            def set_time_range_if_empty(value: str):
+                nonlocal time_range
+                if not time_range:
+                    time_range = {"type": "relative", "value": value}
+                    result["time_range"] = time_range
+            
+            if any(key in lowered_msg for key in one_hour_keys):
+                set_time_range_if_empty("past_1h")
+            elif any(key in lowered_msg for key in two_hour_keys):
+                set_time_range_if_empty("past_2h")
+            elif any(key in lowered_msg for key in day_keys):
+                set_time_range_if_empty("past_24h")
+            
+            # 有时间范围就一定需要检索
+            if time_range:
+                result["needs_retrieval"] = True
+                result["type"] = "retrieval"
+            
             print(f"[ChatAgent] Intent analysis: {result}")
             return result
             
@@ -297,6 +338,7 @@ class ChatAgent:
             "用过", "打开过", "那个", "之前", "上次",
             "找", "搜", "查", "哪个", "什么时候",
             "今天", "昨天", "上周", "本周", "最近",
+            "一小时", "1小时", "两小时", "2小时", "小时内", "60分钟", "120分钟",
             "微信", "浏览器", "VSCode", "代码", "文档",
             "会议", "邮件", "聊天"
         ]
@@ -305,6 +347,11 @@ class ChatAgent:
         
         # 简单时间检测
         time_range = None
+        lowered = message.lower()
+        one_hour_keys = ["过去一个小时", "过去一小时", "最近一个小时", "最近一小时", "最近1小时", "1小时内", "一个小时内", "一小时内", "近一小时", "这一小时", "这一个小时", "过去60分钟", "最近60分钟", "60分钟内", "past hour", "last hour", "past 1 hour", "last 1 hour"]
+        two_hour_keys = ["过去两小时", "过去2小时", "最近两小时", "最近2小时", "2小时内", "两个小时内", "两小时内", "120分钟", "past 2 hours", "last 2 hours"]
+        day_keys = ["过去24小时", "最近24小时", "24小时内", "一天内", "past 24 hours", "last 24 hours"]
+        
         if "今天" in message or "今日" in message:
             time_range = {"type": "relative", "value": "today"}
         elif "昨天" in message or "昨日" in message:
@@ -313,6 +360,16 @@ class ChatAgent:
             time_range = {"type": "relative", "value": "this_week"}
         elif "上周" in message:
             time_range = {"type": "relative", "value": "last_week"}
+        elif any(key in lowered for key in one_hour_keys):
+            time_range = {"type": "relative", "value": "past_1h"}
+        elif any(key in lowered for key in two_hour_keys):
+            time_range = {"type": "relative", "value": "past_2h"}
+        elif any(key in lowered for key in day_keys):
+            time_range = {"type": "relative", "value": "past_24h"}
+        
+        # 只要识别出时间范围就强制检索
+        if time_range:
+            needs_retrieval = True
         
         return {
             "type": "retrieval" if needs_retrieval else "chat",
@@ -338,10 +395,15 @@ class ChatAgent:
         # 兜底时间解析：LLM 未识别时，补充过去1小时/若干小时的规则
         if not time_range:
             lowered_query = query.lower()
-            if any(key in lowered_query for key in ["过去一个小时", "过去一小时", "最近一小时", "最近1小时", "past hour", "last hour"]):
+            one_hour_keys = ["过去一个小时", "过去一小时", "最近一个小时", "最近一小时", "最近1小时", "1小时内", "一个小时内", "一小时内", "近一小时", "这一小时", "这一个小时", "过去60分钟", "最近60分钟", "60分钟内", "past hour", "last hour", "past 1 hour", "last 1 hour"]
+            two_hour_keys = ["过去两小时", "过去2小时", "最近两小时", "最近2小时", "2小时内", "两个小时内", "两小时内", "120分钟", "past 2 hours", "last 2 hours"]
+            day_keys = ["过去24小时", "最近24小时", "24小时内", "一天内", "past 24 hours", "last 24 hours"]
+            if any(key in lowered_query for key in one_hour_keys):
                 time_range = {"type": "relative", "value": "past_1h"}
-            elif any(key in lowered_query for key in ["过去两小时", "过去2小时", "最近两小时", "最近2小时", "past 2 hours", "last 2 hours"]):
+            elif any(key in lowered_query for key in two_hour_keys):
                 time_range = {"type": "relative", "value": "past_2h"}
+            elif any(key in lowered_query for key in day_keys):
+                time_range = {"type": "relative", "value": "past_24h"}
 
         # 如果没有关键词，直接用完整问题做向量检索
         if not keywords:
@@ -441,7 +503,7 @@ class ChatAgent:
         llm = self.llm_factory.get_provider()
         
         # 构建系统提示
-        if intent.get("needs_retrieval") and retrieval_context:
+        if intent.get("needs_retrieval"):
             system_content = """你是 EchoFlow 的智能助手，帮助用户回忆和分析他们的屏幕活动历史。
 
 你可以访问用户的屏幕记录，包括应用使用、网页浏览、文档编辑等。
@@ -449,7 +511,7 @@ class ChatAgent:
 回答要求:
 1. 基于检索到的记录回答，不要编造
 2. 如果记录中有具体时间、应用、内容，要明确指出
-3. 如果信息不足，诚实说明
+3. 如果信息不足或未检索到任何记录，要诚实说明“未找到相关记录”，不要猜测
 4. 友好、简洁、自然地对话
 5. 使用中文回答"""
         else:
@@ -471,6 +533,8 @@ class ChatAgent:
         
         if retrieval_context:
             user_content_parts.append(f"检索到的屏幕记录:\n{retrieval_context}\n---")
+        elif intent.get("needs_retrieval"):
+            user_content_parts.append("检索到的屏幕记录: （未找到相关记录）\n---")
         
         user_content_parts.append(f"用户: {message}")
         
@@ -482,6 +546,7 @@ class ChatAgent:
         # 流式生成
         CHARS_PER_CHUNK = 3
         DELAY_MS = 15
+        temperature = 0.35 if intent.get("needs_retrieval") else 0.7
         
         async def simulate_typing(text: str):
             for i in range(0, len(text), CHARS_PER_CHUNK):
@@ -494,7 +559,7 @@ class ChatAgent:
                 await asyncio.sleep(DELAY_MS / 1000)
         
         try:
-            async for chunk in llm.generate_text_stream(messages, temperature=0.7, max_tokens=2000):
+            async for chunk in llm.generate_text_stream(messages, temperature=temperature, max_tokens=2000):
                 if not chunk:
                     continue
                 
@@ -513,7 +578,7 @@ class ChatAgent:
             print(f"[ChatAgent] Stream generation failed: {e}")
             # 降级到非流式
             try:
-                response = await llm.generate_text(messages, temperature=0.7, max_tokens=2000)
+                response = await llm.generate_text(messages, temperature=temperature, max_tokens=2000)
                 async for small_chunk in simulate_typing(response.content):
                     yield small_chunk
             except Exception as e2:
