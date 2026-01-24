@@ -531,12 +531,43 @@ function setupIPC() {
   })
 }
 
+// 检查更新
+async function checkForUpdates() {
+  try {
+    const baseUrl = store.get('apiBaseUrl') || 'http://111.231.174.58/api/v1'
+    const response = await fetch(`${baseUrl}/version`)
+    
+    if (!response.ok) return
+    
+    const data = await response.json()
+    const currentVersion = app.getVersion() // 从package.json读取
+    
+    if (data.version !== currentVersion) {
+      console.log(`[Update] New version available: ${data.version} (current: ${currentVersion})`)
+      
+      // 通知渲染进程有新版本
+      mainWindow?.webContents.send('update-available', {
+        version: data.version,
+        downloads: data.downloads,
+        releaseNotes: data.release_notes
+      })
+    }
+  } catch (err) {
+    console.error('[Update] Check failed:', err)
+  }
+}
+
 // 应用准备就绪
 app.whenReady().then(async () => {
   createWindow()
   createTray()
   setupIPC()
   await initServices()
+  
+  // 延迟3秒检查更新（避免影响启动速度）
+  setTimeout(() => {
+    checkForUpdates()
+  }, 3000)
   
   // macOS: 点击 dock 图标时重新创建窗口
   app.on('activate', () => {

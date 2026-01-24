@@ -253,12 +253,25 @@ function App() {
   const [registerNickname, setRegisterNickname] = useState('')
   const [authError, setAuthError] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
+  
+  // 更新提示
+  const [updateInfo, setUpdateInfo] = useState<{version: string, downloads: any, releaseNotes: string} | null>(null)
 
   useEffect(() => {
     loadStatus()
     loadSettings()
     const interval = setInterval(loadStatus, 5000)
-    return () => clearInterval(interval)
+    
+    // 监听更新通知
+    const handleUpdate = (_: any, info: any) => {
+      setUpdateInfo(info)
+    }
+    window.electron?.ipcRenderer?.on?.('update-available', handleUpdate)
+    
+    return () => {
+      clearInterval(interval)
+      window.electron?.ipcRenderer?.removeListener?.('update-available', handleUpdate)
+    }
   }, [])
 
   const loadStatus = async () => {
@@ -453,6 +466,64 @@ function App() {
 
       {/* 主内容区 */}
       <main className="main-content">
+        {/* 更新提示横幅 */}
+        {updateInfo && (
+          <div style={{
+            background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+            color: 'white',
+            padding: '12px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderRadius: '8px',
+            margin: '0 20px 16px 20px',
+            boxShadow: '0 4px 12px rgba(102, 126, 234, 0.3)'
+          }}>
+            <div>
+              <strong>🎉 新版本 {updateInfo.version} 可用！</strong>
+              <div style={{ fontSize: '13px', marginTop: '4px', opacity: 0.9 }}>
+                {updateInfo.releaseNotes}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button 
+                onClick={() => {
+                  const platform = navigator.platform.toLowerCase()
+                  let url = updateInfo.downloads.windows
+                  if (platform.includes('mac')) {
+                    url = platform.includes('arm') ? updateInfo.downloads.mac_arm : updateInfo.downloads.mac_intel
+                  }
+                  window.open(url, '_blank')
+                }}
+                style={{
+                  background: 'white',
+                  color: '#667eea',
+                  border: 'none',
+                  padding: '8px 16px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: 'bold'
+                }}
+              >
+                立即下载
+              </button>
+              <button 
+                onClick={() => setUpdateInfo(null)}
+                style={{
+                  background: 'rgba(255,255,255,0.2)',
+                  color: 'white',
+                  border: 'none',
+                  padding: '8px 16px',
+                  borderRadius: '6px',
+                  cursor: 'pointer'
+                }}
+              >
+                稍后提醒
+              </button>
+            </div>
+          </div>
+        )}
+        
         {currentPage === 'home' && <HomePage status={status} onStatusChange={loadStatus} />}
         {currentPage === 'timeline' && <TimelinePage />}
         {currentPage === 'search' && <SearchPage />}

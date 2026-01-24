@@ -38,6 +38,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform
 })
 
+// 暴露安全的 ipcRenderer 事件监听
+contextBridge.exposeInMainWorld('electron', {
+  ipcRenderer: {
+    on: (channel: string, func: (...args: any[]) => void) => {
+      const validChannels = ['update-available']
+      if (validChannels.includes(channel)) {
+        ipcRenderer.on(channel, func)
+      }
+    },
+    removeListener: (channel: string, func: (...args: any[]) => void) => {
+      const validChannels = ['update-available']
+      if (validChannels.includes(channel)) {
+        ipcRenderer.removeListener(channel, func)
+      }
+    }
+  }
+})
+
 // 类型声明
 declare global {
   interface Window {
@@ -60,6 +78,12 @@ declare global {
       togglePrivacy: () => Promise<boolean>
       getRecentCaptures: () => Promise<any[]>
       platform: string
+    }
+    electron?: {
+      ipcRenderer?: {
+        on?: (channel: string, func: (...args: any[]) => void) => void
+        removeListener?: (channel: string, func: (...args: any[]) => void) => void
+      }
     }
   }
 }

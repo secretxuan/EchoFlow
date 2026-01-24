@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.exceptions import AppException
 from app.infrastructure.database import init_db
-from app.api import auth, capture, timeline, reports, search, users
+from app.api import auth, capture, timeline, reports, search, users, system
 
 
 @asynccontextmanager
@@ -83,6 +83,7 @@ app.include_router(capture.router, prefix=settings.API_V1_PREFIX, tags=["数据�
 app.include_router(timeline.router, prefix=settings.API_V1_PREFIX, tags=["时间轴"])
 app.include_router(reports.router, prefix=settings.API_V1_PREFIX, tags=["日报"])
 app.include_router(search.router, prefix=settings.API_V1_PREFIX, tags=["搜索"])
+app.include_router(system.router, prefix=settings.API_V1_PREFIX, tags=["系统"])
 
 
 @app.get("/")
