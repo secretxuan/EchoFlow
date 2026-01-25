@@ -539,7 +539,15 @@ async function checkForUpdates() {
     
     if (!response.ok) return
     
-    const data = await response.json()
+    const data = await response.json() as {
+      version: string
+      downloads: {
+        mac_intel: string
+        mac_arm: string
+        windows: string
+      }
+      release_notes: string
+    }
     const currentVersion = app.getVersion() // 从package.json读取
     
     if (data.version !== currentVersion) {
