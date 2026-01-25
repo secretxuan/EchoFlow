@@ -1,11 +1,13 @@
 """
 日报 API 路由
 """
+import json
 from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 
 from app.core.deps import DBSession, CurrentUserId
 from app.domain.schemas import (
@@ -174,6 +176,49 @@ async def generate_report_async(
         "message": "Report generation started",
         "task_id": task.id
     }
+
+
+@router.post("/generate/stream")
+async def generate_report_stream(
+    data: ReportGenerateRequest,
+    user_id: CurrentUserId,
+    generator: DailyReportGenerator = Depends(get_report_generator)
+):
+    """
+    流式生成日报（SSE 响应）
+    
+    SSE 消息格式:
+    - data: {"type":"stage","stage":"loading","message":"...","progress":0.1}
+    - data: {"type":"stage","stage":"analyzing","message":"...","progress":0.3}
+    - data: {"type":"stage","stage":"summarizing","message":"...","progress":0.6}
+    - data: {"type":"stage","stage":"finalizing","message":"...","progress":0.8}
+    - data: {"type":"report","content":"完整日报内容..."}
+    - data: {"type":"done","report_id":"...","report":{...}}
+    - data: {"type":"error","message":"..."}
+    """
+    date = data.date or datetime.utcnow()
+    
+    async def generate():
+        try:
+            async for message in generator.generate_report_stream(
+                user_id=UUID(user_id),
+                report_date=date,
+                regenerate=data.regenerate
+            ):
+                yield f"data: {json.dumps(message, ensure_ascii=False)}\n\n"
+        except Exception as e:
+            error_msg = {"type": "error", "message": f"生成日报时发生错误: {str(e)}"}
+            yield f"data: {json.dumps(error_msg, ensure_ascii=False)}\n\n"
+    
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "X-Accel-Buffering": "no",
+            "Content-Type": "text/event-stream; charset=utf-8"
+        }
+    )
 
 
 @router.post("/{report_id}/share")

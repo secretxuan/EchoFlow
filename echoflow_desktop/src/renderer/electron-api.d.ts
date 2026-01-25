@@ -17,6 +17,8 @@ declare global {
       login: (tokens: { accessToken: string; refreshToken: string }) => Promise<boolean>
       logout: () => Promise<boolean>
       apiRequest: (options: { method: string; endpoint: string; body?: any }) => Promise<any>
+      apiStreamRequest: (options: { method: string; endpoint: string; body?: any }) => Promise<void>
+      onStreamEvent: (callback: (data: any) => void) => () => void
       toggleRecording: () => Promise<boolean>
       togglePrivacy: () => Promise<boolean>
       getRecentCaptures: () => Promise<any[]>

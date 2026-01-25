@@ -179,22 +179,72 @@ class TimelineService:
             }
         }
     
+    # 活动类型中文映射
+    _ACTIVITY_TYPE_MAP = {
+        "coding": "编写代码",
+        "browsing": "浏览网页",
+        "chatting": "进行沟通",
+        "meeting": "参加会议",
+        "reading": "阅读文档",
+        "writing": "撰写文档",
+        "designing": "设计工作",
+        "gaming": "游戏娱乐",
+        "video": "观看视频",
+        "music": "听音乐",
+        "email": "处理邮件",
+        "file_management": "管理文件",
+        "terminal": "使用终端",
+        "unknown": "进行操作",
+    }
+    
     def _build_context(self, event: Event) -> str:
-        """构建事件上下文描述"""
-        parts = []
+        """
+        构建事件上下文描述
+        生成 20-50 字的自然语言描述
+        """
+        # 获取活动类型的中文描述
+        activity = self._ACTIVITY_TYPE_MAP.get(
+            event.activity_type.lower() if event.activity_type else "unknown",
+            "进行操作"
+        )
         
-        if event.activity_type:
-            parts.append(event.activity_type.capitalize())
+        # 处理应用名称
+        app_name = event.app_name or "应用程序"
         
-        if event.app_name:
-            parts.append(f"in {event.app_name}")
-        
+        # 处理窗口标题，提取有意义的部分
+        title_part = ""
         if event.window_title:
-            # 截断长标题
-            title = event.window_title[:50] + "..." if len(event.window_title) > 50 else event.window_title
-            parts.append(f'"{title}"')
+            # 清理标题，移除常见的分隔符后缀
+            title = event.window_title.strip()
+            # 截取合适长度（优先保留标题前半部分）
+            if len(title) > 40:
+                title = title[:40] + "..."
+            title_part = title
         
-        return " ".join(parts) if parts else "Unknown activity"
+        # 根据不同场景组合描述
+        if event.activity_type and event.activity_type.lower() == "coding":
+            if title_part:
+                return f"在 {app_name} 中{activity}，正在编辑 '{title_part}'"
+            return f"在 {app_name} 中{activity}"
+        
+        elif event.activity_type and event.activity_type.lower() == "browsing":
+            if title_part:
+                return f"使用 {app_name} {activity}，查看 '{title_part}'"
+            return f"使用 {app_name} {activity}"
+        
+        elif event.activity_type and event.activity_type.lower() in ("chatting", "meeting"):
+            if title_part:
+                return f"在 {app_name} 中{activity}，当前窗口为 '{title_part}'"
+            return f"在 {app_name} 中{activity}"
+        
+        else:
+            # 通用模板
+            if title_part:
+                return f"在 {app_name} 中{activity}，'{title_part}'"
+            elif event.app_name:
+                return f"在 {app_name} 中{activity}"
+            else:
+                return "未知活动"
     
     def _select_key_frames(
         self, 

@@ -26,12 +26,14 @@ class ReportRepository(IReportRepository):
     
     async def get_by_id(self, report_id: UUID) -> Optional[DailyReport]:
         result = await self.session.execute(
-            select(DailyReport).where(DailyReport.id == report_id)
+            select(DailyReport)
+            .where(DailyReport.id == report_id)
+            .where(DailyReport.status != "deleted")
         )
         return result.scalar_one_or_none()
     
     async def get_by_date(self, user_id: UUID, date: datetime) -> Optional[DailyReport]:
-        # 获取当天的日报（只比较日期部分）
+        # 获取当天的日报（只比较日期部分，排除已删除的）
         start_of_day = date.replace(hour=0, minute=0, second=0, microsecond=0)
         end_of_day = date.replace(hour=23, minute=59, second=59, microsecond=999999)
         
@@ -40,6 +42,7 @@ class ReportRepository(IReportRepository):
             .where(DailyReport.user_id == user_id)
             .where(DailyReport.report_date >= start_of_day)
             .where(DailyReport.report_date <= end_of_day)
+            .where(DailyReport.status != "deleted")
             .order_by(DailyReport.created_at.desc())
             .limit(1)
         )

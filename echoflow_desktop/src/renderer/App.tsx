@@ -1373,6 +1373,15 @@ function SearchPage() {
 }
 
 // ===== 日报页面 =====
+
+// 生成阶段的中文描述
+const STAGE_LABELS: Record<string, string> = {
+  loading: '加载数据',
+  analyzing: '分析时段',
+  summarizing: '汇总摘要',
+  finalizing: '生成报告'
+}
+
 function ReportsPage() {
   const [reports, setReports] = useState<Report[]>([])
   const [selectedReport, setSelectedReport] = useState<Report | null>(null)
@@ -1380,6 +1389,15 @@ function ReportsPage() {
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [generateError, setGenerateError] = useState<string | null>(null)
+  
+  // 流式生成状态
+  const [generatingStage, setGeneratingStage] = useState<string>('')
+  const [generatingMessage, setGeneratingMessage] = useState<string>('')
+  const [generatingProgress, setGeneratingProgress] = useState<number>(0)
+  
+  // 重新生成和删除状态
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   useEffect(() => {
     loadReports()
@@ -1422,38 +1440,164 @@ function ReportsPage() {
     }
   }
 
-  const generateReport = async () => {
+  // 流式生成日报
+  const generateReport = useCallback(async (regenerate: boolean = false, reportDate?: string) => {
     setGenerating(true)
     setGenerateError(null)
+    setGeneratingStage('')
+    setGeneratingMessage('')
+    setGeneratingProgress(0)
+    
+    const date = reportDate || new Date().toISOString().split('T')[0]
+    console.log('[Reports] Generating for:', date, 'regenerate:', regenerate)
+    
+    // 设置事件监听
+    const cleanup = window.electronAPI.onStreamEvent((data) => {
+      console.log('[Reports] Stream event:', data.type, data)
+      switch (data.type) {
+        case 'stage':
+          setGeneratingStage(data.stage || '')
+          setGeneratingMessage(data.message || '')
+          setGeneratingProgress(data.progress || 0)
+          break
+        case 'report':
+          // 报告内容生成完成
+          console.log('[Reports] Report content received, length:', data.content?.length)
+          break
+        case 'done':
+          // 生成完成
+          console.log('[Reports] Generation done, report_id:', data.report_id)
+          setGenerating(false)
+          setRegeneratingId(null)
+          setGeneratingStage('')
+          setGeneratingMessage('')
+          setGeneratingProgress(0)
+          // 先重新加载列表
+          loadReports().then(() => {
+            // 然后加载详情
+            if (data.report_id) {
+              console.log('[Reports] Loading report detail:', data.report_id)
+              loadReportDetail(data.report_id)
+            }
+          })
+          cleanup()
+          break
+        case 'error':
+          console.error('[Reports] Generation error:', data.message)
+          setGenerateError(data.message || '生成失败')
+          setGenerating(false)
+          setRegeneratingId(null)
+          setGeneratingStage('')
+          setGeneratingMessage('')
+          setGeneratingProgress(0)
+          cleanup()
+          break
+      }
+    })
+    
     try {
-      const today = new Date().toISOString().split('T')[0]
-      console.log('[Reports] Generating for:', today)
-      await window.electronAPI.apiRequest({
+      await window.electronAPI.apiStreamRequest({
         method: 'POST',
-        endpoint: '/reports/generate',
-        body: { date: today }
+        endpoint: '/reports/generate/stream',
+        body: { date, regenerate }
       })
-      // 等待生成完成
-      setTimeout(() => {
-        loadReports()
-        setGenerating(false)
-      }, 3000)
     } catch (e: any) {
       console.error('[Reports] Failed to generate:', e)
       setGenerateError(e.message || '生成失败')
       setGenerating(false)
+      setRegeneratingId(null)
+      cleanup()
     }
-  }
+  }, [loadReports, loadReportDetail])
+
+  // 重新生成指定日报
+  const regenerateReport = useCallback(async (reportId: string, reportDate: string) => {
+    setRegeneratingId(reportId)
+    await generateReport(true, reportDate)
+  }, [generateReport])
+
+  // 删除日报
+  const deleteReport = useCallback(async (reportId: string) => {
+    if (!confirm('确定要删除这份日报吗？')) return
+    
+    setDeletingId(reportId)
+    try {
+      console.log('[Reports] Deleting report:', reportId)
+      const response = await window.electronAPI.apiRequest({
+        method: 'DELETE',
+        endpoint: `/reports/${reportId}`
+      })
+      console.log('[Reports] Delete response:', response)
+      
+      // 删除成功后更新状态
+      setReports(prev => prev.filter(r => r.id !== reportId))
+      if (selectedReport?.id === reportId) {
+        setSelectedReport(null)
+      }
+      console.log('[Reports] Report deleted successfully')
+    } catch (e: any) {
+      console.error('[Reports] Failed to delete:', e)
+      setGenerateError(e.message || '删除失败')
+    } finally {
+      setDeletingId(null)
+    }
+  }, [selectedReport])
+
+  // 生成今日日报（智能判断是否需要重新生成）
+  const generateTodayReport = useCallback(async () => {
+    const today = new Date().toISOString().split('T')[0]
+    // 检查是否已有今日日报
+    const existingReport = reports.find(r => r.report_date.startsWith(today))
+    
+    if (existingReport) {
+      console.log('[Reports] Found existing today report, regenerating...')
+      // 已有日报，强制重新生成
+      await generateReport(true, today)
+    } else {
+      console.log('[Reports] No existing today report, generating new...')
+      // 没有日报，生成新的
+      await generateReport(false, today)
+    }
+  }, [reports, generateReport])
 
   return (
     <div className="reports-page">
       <header className="page-header">
         <h1>日报</h1>
-        <button className="btn-primary" onClick={generateReport} disabled={generating}>
-          {generating ? <div className="spinner small" /> : <Icons.Sparkles />}
-          {generating ? '生成中...' : '生成今日日报'}
+        <button className="btn-primary" onClick={generateTodayReport} disabled={generating}>
+          {generating && !regeneratingId ? <div className="spinner small" /> : <Icons.Sparkles />}
+          {generating && !regeneratingId ? '生成中...' : '生成今日日报'}
         </button>
       </header>
+      
+      {/* 生成进度展示 */}
+      {generating && (
+        <div className="generate-progress-card">
+          <div className="progress-header">
+            <div className="spinner small" />
+            <span className="progress-stage">{STAGE_LABELS[generatingStage] || '准备中'}</span>
+          </div>
+          <div className="progress-bar-container">
+            <div 
+              className="progress-bar-fill" 
+              style={{ width: `${generatingProgress * 100}%` }}
+            />
+          </div>
+          <p className="progress-message">{generatingMessage || '正在初始化...'}</p>
+          <div className="progress-stages">
+            {['loading', 'analyzing', 'summarizing', 'finalizing'].map((stage, index) => {
+              const isActive = generatingStage === stage
+              const isPast = ['loading', 'analyzing', 'summarizing', 'finalizing'].indexOf(generatingStage) > index
+              return (
+                <div key={stage} className={`stage-dot ${isActive ? 'active' : ''} ${isPast ? 'past' : ''}`}>
+                  <div className="dot" />
+                  <span>{STAGE_LABELS[stage]}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
       
       {/* 生成错误提示 */}
       {generateError && (
@@ -1501,6 +1645,30 @@ function ReportsPage() {
             <>
               <div className="report-header">
                 <h2>{new Date(selectedReport.report_date).toLocaleDateString('zh-CN')} 日报</h2>
+                <div className="report-actions">
+                  <button 
+                    className="btn-secondary btn-small"
+                    onClick={() => regenerateReport(selectedReport.id, selectedReport.report_date)}
+                    disabled={generating || deletingId === selectedReport.id}
+                  >
+                    {regeneratingId === selectedReport.id ? (
+                      <><div className="spinner small" /> 生成中</>
+                    ) : (
+                      <><Icons.Sparkles /> 重新生成</>
+                    )}
+                  </button>
+                  <button 
+                    className="btn-danger btn-small"
+                    onClick={() => deleteReport(selectedReport.id)}
+                    disabled={generating || deletingId === selectedReport.id}
+                  >
+                    {deletingId === selectedReport.id ? (
+                      <><div className="spinner small" /> 删除中</>
+                    ) : (
+                      <><Icons.Trash /> 删除</>
+                    )}
+                  </button>
+                </div>
               </div>
               <div className="report-content markdown">
                 {selectedReport.content ? (

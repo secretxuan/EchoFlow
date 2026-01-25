@@ -418,6 +418,80 @@ function setupIPC() {
     }
   })
   
+  // 流式 API 请求 (SSE)
+  ipcMain.handle('api-stream-request', async (event, { method, endpoint, body }) => {
+    const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'
+    const accessToken = store.get('accessToken')
+    const url = `${baseUrl}${endpoint}`
+    
+    console.log(`[API Stream] ${method} ${url}`)
+    
+    try {
+      const response = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+          ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {})
+        },
+        ...(body ? { body: JSON.stringify(body) } : {})
+      })
+      
+      if (!response.ok) {
+        const errorText = await response.text()
+        console.error('[API Stream] Error:', response.status, errorText)
+        event.sender.send('api-stream-event', { type: 'error', message: `请求失败 (${response.status})` })
+        return
+      }
+      
+      if (!response.body) {
+        event.sender.send('api-stream-event', { type: 'error', message: '无法读取响应流' })
+        return
+      }
+      
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6))
+              console.log('[API Stream] Event:', data.type, data.stage || '', data.message || '')
+              event.sender.send('api-stream-event', data)
+            } catch (e) {
+              console.warn('[API Stream] Failed to parse:', line)
+            }
+          }
+        }
+      }
+      
+      // 处理剩余的缓冲数据
+      if (buffer.startsWith('data: ')) {
+        try {
+          const data = JSON.parse(buffer.slice(6))
+          event.sender.send('api-stream-event', data)
+        } catch (e) {
+          // ignore
+        }
+      }
+      
+      console.log('[API Stream] Completed')
+    } catch (err) {
+      const error = err as Error
+      console.error('[API Stream] Error:', error.message)
+      event.sender.send('api-stream-event', { type: 'error', message: error.message || '网络错误' })
+    }
+  })
+  
   // 通用 API 请求
   ipcMain.handle('api-request', async (_, { method, endpoint, body }) => {
     const baseUrl = store.get('apiBaseUrl') || 'http://localhost/api/v1'

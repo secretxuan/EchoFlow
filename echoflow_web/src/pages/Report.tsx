@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { 
   FileText, 
@@ -6,8 +6,11 @@ import {
   Download, 
   Trash2,
   Calendar,
-  Copy
+  Copy,
+  RefreshCw,
+  Loader2
 } from 'lucide-react'
+import { motion } from 'framer-motion'
 import { Card } from '@/components/Card'
 import { Button } from '@/components/Button'
 import { api } from '@/lib/api'
@@ -15,12 +18,26 @@ import { formatDate } from '@/lib/utils'
 import { toast } from '@/stores/toast'
 import ReactMarkdown from 'react-markdown'
 
+// 生成阶段的中文描述
+const STAGE_LABELS: Record<string, string> = {
+  loading: '加载数据',
+  analyzing: '分析时段',
+  summarizing: '汇总摘要',
+  finalizing: '生成报告'
+}
+
 export default function ReportPage() {
   const { id } = useParams()
   const navigate = useNavigate()
   const [reports, setReports] = useState<any[]>([])
   const [selectedReport, setSelectedReport] = useState<any>(null)
   const [loading, setLoading] = useState(true)
+  
+  // 重新生成相关状态
+  const [regenerating, setRegenerating] = useState(false)
+  const [regeneratingStage, setRegeneratingStage] = useState<string>('')
+  const [regeneratingMessage, setRegeneratingMessage] = useState<string>('')
+  const [regeneratingProgress, setRegeneratingProgress] = useState<number>(0)
   
   useEffect(() => {
     loadReports()
@@ -85,6 +102,96 @@ export default function ReportPage() {
       toast.error('删除失败')
     }
   }
+  
+  // 重新生成日报
+  const handleRegenerate = useCallback(async () => {
+    if (!selectedReport) return
+    
+    setRegenerating(true)
+    setRegeneratingStage('')
+    setRegeneratingMessage('')
+    setRegeneratingProgress(0)
+    
+    try {
+      const token = localStorage.getItem('token')
+      const response = await fetch('/api/v1/reports/generate/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ 
+          date: selectedReport.report_date,
+          regenerate: true 
+        })
+      })
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+      
+      const reader = response.body?.getReader()
+      if (!reader) {
+        throw new Error('无法读取响应流')
+      }
+      
+      const decoder = new TextDecoder()
+      let buffer = ''
+      
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6))
+              
+              switch (data.type) {
+                case 'stage':
+                  setRegeneratingStage(data.stage)
+                  setRegeneratingMessage(data.message)
+                  setRegeneratingProgress(data.progress || 0)
+                  break
+                  
+                case 'report':
+                  // 报告内容已生成
+                  break
+                  
+                case 'done':
+                  // 生成完成，重新加载日报
+                  if (data.report_id) {
+                    await loadReport(data.report_id)
+                  }
+                  await loadReports()
+                  toast.success('日报重新生成成功')
+                  break
+                  
+                case 'error':
+                  toast.error(data.message || '重新生成失败')
+                  break
+              }
+            } catch (e) {
+              console.error('Failed to parse SSE data:', e)
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Failed to regenerate report:', error)
+      toast.error(error instanceof Error ? error.message : '重新生成失败')
+    } finally {
+      setRegenerating(false)
+      setRegeneratingStage('')
+      setRegeneratingMessage('')
+      setRegeneratingProgress(0)
+    }
+  }, [selectedReport])
   
   const handleCopyContent = () => {
     if (!selectedReport?.content) return
@@ -178,6 +285,15 @@ export default function ReportPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  icon={regenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                  onClick={handleRegenerate}
+                  disabled={regenerating}
+                >
+                  {regenerating ? '生成中' : '重新生成'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
                   icon={<Copy className="w-4 h-4" />}
                   onClick={handleCopyContent}
                 >
@@ -209,6 +325,52 @@ export default function ReportPage() {
                 </Button>
               </div>
             </div>
+            
+            {/* 生成进度 */}
+            {regenerating && (
+              <div className="px-6 py-4 bg-primary/5 border-b border-white/5">
+                <div className="flex items-center gap-3 mb-3">
+                  <Loader2 className="w-5 h-5 text-primary animate-spin" />
+                  <span className="text-text-primary font-medium">
+                    {STAGE_LABELS[regeneratingStage] || '准备中'}
+                  </span>
+                </div>
+                
+                {/* 进度条 */}
+                <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden mb-2">
+                  <motion.div
+                    className="h-full bg-gradient-to-r from-primary to-purple-500 rounded-full"
+                    initial={{ width: 0 }}
+                    animate={{ width: `${regeneratingProgress * 100}%` }}
+                    transition={{ duration: 0.3, ease: 'easeOut' }}
+                  />
+                </div>
+                
+                <p className="text-sm text-text-secondary">
+                  {regeneratingMessage || '正在初始化...'}
+                </p>
+                
+                {/* 阶段指示器 */}
+                <div className="flex items-center justify-between mt-3 px-2">
+                  {['loading', 'analyzing', 'summarizing', 'finalizing'].map((stage, index) => {
+                    const isActive = regeneratingStage === stage
+                    const isPast = ['loading', 'analyzing', 'summarizing', 'finalizing'].indexOf(regeneratingStage) > index
+                    return (
+                      <div key={stage} className="flex flex-col items-center">
+                        <div className={`w-3 h-3 rounded-full transition-colors ${
+                          isActive ? 'bg-primary' : isPast ? 'bg-primary/60' : 'bg-white/20'
+                        }`} />
+                        <span className={`text-xs mt-1 ${
+                          isActive ? 'text-primary' : isPast ? 'text-text-secondary' : 'text-text-muted'
+                        }`}>
+                          {STAGE_LABELS[stage]}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
             
             {/* 内容 */}
             <div className="flex-1 overflow-y-auto p-6">

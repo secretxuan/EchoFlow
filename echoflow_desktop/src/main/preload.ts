@@ -27,6 +27,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   apiRequest: (options: { method: string; endpoint: string; body?: any }) =>
     ipcRenderer.invoke('api-request', options),
   
+  // 流式 API 请求 (SSE)
+  apiStreamRequest: (options: { method: string; endpoint: string; body?: any }) =>
+    ipcRenderer.invoke('api-stream-request', options),
+  
+  // 监听流式事件
+  onStreamEvent: (callback: (data: any) => void) => {
+    const handler = (_: any, data: any) => callback(data)
+    ipcRenderer.on('api-stream-event', handler)
+    // 返回取消监听函数
+    return () => ipcRenderer.removeListener('api-stream-event', handler)
+  },
+  
   // 控制
   toggleRecording: () => ipcRenderer.invoke('toggle-recording'),
   togglePrivacy: () => ipcRenderer.invoke('toggle-privacy'),
@@ -56,6 +68,8 @@ declare global {
       login: (tokens: { accessToken: string; refreshToken: string }) => Promise<boolean>
       logout: () => Promise<boolean>
       apiRequest: (options: { method: string; endpoint: string; body?: any }) => Promise<any>
+      apiStreamRequest: (options: { method: string; endpoint: string; body?: any }) => Promise<void>
+      onStreamEvent: (callback: (data: any) => void) => () => void
       toggleRecording: () => Promise<boolean>
       togglePrivacy: () => Promise<boolean>
       getRecentCaptures: () => Promise<any[]>

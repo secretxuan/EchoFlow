@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { 
@@ -7,12 +7,21 @@ import {
   TrendingUp, 
   FileText,
   ArrowRight,
-  RefreshCw
+  RefreshCw,
+  Loader2
 } from 'lucide-react'
 import { Card, GlassCard } from '@/components/Card'
 import { Button } from '@/components/Button'
 import { api } from '@/lib/api'
 import { formatDate } from '@/lib/utils'
+
+// 生成阶段的中文描述
+const STAGE_LABELS: Record<string, string> = {
+  loading: '加载数据',
+  analyzing: '分析时段',
+  summarizing: '汇总摘要',
+  finalizing: '生成报告'
+}
 
 export default function HomePage() {
   const navigate = useNavigate()
@@ -20,6 +29,10 @@ export default function HomePage() {
   const [summary, setSummary] = useState<any>(null)
   const [todayReport, setTodayReport] = useState<any>(null)
   const [generating, setGenerating] = useState(false)
+  const [generatingStage, setGeneratingStage] = useState<string>('')
+  const [generatingMessage, setGeneratingMessage] = useState<string>('')
+  const [generatingProgress, setGeneratingProgress] = useState<number>(0)
+  const [generateError, setGenerateError] = useState<string | null>(null)
   
   useEffect(() => {
     loadData()
@@ -41,17 +54,93 @@ export default function HomePage() {
     }
   }
   
-  const generateReport = async () => {
+  const generateReport = useCallback(async () => {
     setGenerating(true)
+    setGeneratingStage('')
+    setGeneratingMessage('')
+    setGeneratingProgress(0)
+    setGenerateError(null)
+    
     try {
-      const response = await api.post('/reports/generate', { regenerate: true })
-      setTodayReport(response.data)
+      const token = localStorage.getItem('token')
+      const response = await fetch('/api/v1/reports/generate/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ regenerate: true })
+      })
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`)
+      }
+      
+      const reader = response.body?.getReader()
+      if (!reader) {
+        throw new Error('无法读取响应流')
+      }
+      
+      const decoder = new TextDecoder()
+      let buffer = ''
+      
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const data = JSON.parse(line.slice(6))
+              
+              switch (data.type) {
+                case 'stage':
+                  setGeneratingStage(data.stage)
+                  setGeneratingMessage(data.message)
+                  setGeneratingProgress(data.progress || 0)
+                  break
+                  
+                case 'report':
+                  // 报告内容已生成，等待 done 消息
+                  break
+                  
+                case 'done':
+                  // 生成完成，更新日报数据
+                  if (data.report) {
+                    setTodayReport({
+                      id: data.report_id,
+                      ...data.report
+                    })
+                  }
+                  // 重新加载完整数据
+                  await loadData()
+                  break
+                  
+                case 'error':
+                  setGenerateError(data.message)
+                  break
+              }
+            } catch (e) {
+              console.error('Failed to parse SSE data:', e)
+            }
+          }
+        }
+      }
     } catch (error) {
       console.error('Failed to generate report:', error)
+      setGenerateError(error instanceof Error ? error.message : '生成日报失败')
     } finally {
       setGenerating(false)
+      setGeneratingStage('')
+      setGeneratingMessage('')
+      setGeneratingProgress(0)
     }
-  }
+  }, [])
   
   if (loading) {
     return (
@@ -149,16 +238,75 @@ export default function HomePage() {
                   查看完整日报
                 </Button>
               </div>
+            ) : generating ? (
+              <div className="py-6">
+                {/* 生成进度展示 */}
+                <div className="flex items-center gap-3 mb-4">
+                  <Loader2 className="w-5 h-5 text-primary animate-spin" />
+                  <span className="text-text-primary font-medium">
+                    {STAGE_LABELS[generatingStage] || '准备中'}
+                  </span>
+                </div>
+                
+                {/* 进度条 */}
+                <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden mb-3">
+                  <motion.div
+                    className="h-full bg-gradient-to-r from-primary to-purple-500 rounded-full"
+                    initial={{ width: 0 }}
+                    animate={{ width: `${generatingProgress * 100}%` }}
+                    transition={{ duration: 0.3, ease: 'easeOut' }}
+                  />
+                </div>
+                
+                {/* 详细消息 */}
+                <p className="text-sm text-text-secondary">
+                  {generatingMessage || '正在初始化...'}
+                </p>
+                
+                {/* 阶段指示器 */}
+                <div className="flex items-center justify-between mt-4 px-2">
+                  {['loading', 'analyzing', 'summarizing', 'finalizing'].map((stage, index) => {
+                    const isActive = generatingStage === stage
+                    const isPast = ['loading', 'analyzing', 'summarizing', 'finalizing'].indexOf(generatingStage) > index
+                    return (
+                      <div key={stage} className="flex flex-col items-center">
+                        <div className={`w-3 h-3 rounded-full transition-colors ${
+                          isActive ? 'bg-primary' : isPast ? 'bg-primary/60' : 'bg-white/20'
+                        }`} />
+                        <span className={`text-xs mt-1 ${
+                          isActive ? 'text-primary' : isPast ? 'text-text-secondary' : 'text-text-muted'
+                        }`}>
+                          {STAGE_LABELS[stage]}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
             ) : (
               <div className="text-center py-8">
-                <p className="text-text-secondary mb-4">今日日报尚未生成</p>
-                <Button
-                  icon={<Sparkles className="w-4 h-4" />}
-                  loading={generating}
-                  onClick={generateReport}
-                >
-                  立即生成日报
-                </Button>
+                {generateError ? (
+                  <>
+                    <p className="text-red-400 mb-4">{generateError}</p>
+                    <Button
+                      icon={<RefreshCw className="w-4 h-4" />}
+                      onClick={generateReport}
+                    >
+                      重试
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-text-secondary mb-4">今日日报尚未生成</p>
+                    <Button
+                      icon={<Sparkles className="w-4 h-4" />}
+                      loading={generating}
+                      onClick={generateReport}
+                    >
+                      立即生成日报
+                    </Button>
+                  </>
+                )}
               </div>
             )}
           </div>
