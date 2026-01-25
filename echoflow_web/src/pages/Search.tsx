@@ -185,14 +185,24 @@ export default function SearchPage() {
     abortControllerRef.current = new AbortController()
     
     try {
-      const token = localStorage.getItem('access_token')
+      // 🔥 修复: 从正确的存储位置读取token
+      const authData = localStorage.getItem('echoflow-auth')
+      let token = null
+      if (authData) {
+        try {
+          const { state } = JSON.parse(authData)
+          token = state.accessToken
+        } catch {
+          console.error('Failed to parse auth data')
+        }
+      }
       
       const response = await fetch('/api/v1/search/ask/stream', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
           'Accept': 'text/event-stream',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
         body: JSON.stringify({
           question: userMessage,

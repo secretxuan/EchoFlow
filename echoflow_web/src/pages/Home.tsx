@@ -62,7 +62,18 @@ export default function HomePage() {
     setGenerateError(null)
     
     try {
-      const token = localStorage.getItem('token')
+      // 🔥 修复: 从正确的存储位置读取token
+      const authData = localStorage.getItem('echoflow-auth')
+      let token = null
+      if (authData) {
+        try {
+          const { state } = JSON.parse(authData)
+          token = state.accessToken
+        } catch {
+          console.error('Failed to parse auth data')
+        }
+      }
+      
       const response = await fetch('/api/v1/reports/generate/stream', {
         method: 'POST',
         headers: {
