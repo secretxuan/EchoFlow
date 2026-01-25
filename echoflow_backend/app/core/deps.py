@@ -31,7 +31,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def get_current_user_id(
-    credentials: Annotated[Optional[HTTPAuthorizationCredentials], Depends(security)]
+    credentials: Annotated[Optional[HTTPAuthorizationCredentials], Depends(security)],
+    db: DBSession
 ) -> str:
     """获取当前用户 ID"""
     if not credentials:
@@ -47,6 +48,15 @@ async def get_current_user_id(
     user_id = payload.get("sub")
     if not user_id:
         raise UnauthorizedException("Invalid token payload")
+    
+    # 验证用户是否存在
+    from app.domain.models import User
+    from sqlalchemy import select
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    
+    if not user:
+        raise UnauthorizedException("User not found. Please log in again.")
     
     return user_id
 
