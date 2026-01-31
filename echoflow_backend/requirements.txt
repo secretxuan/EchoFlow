@@ -37,6 +37,9 @@ httpx==0.26.0
 python-dotenv==1.0.1
 tenacity==8.2.3
 
+# Email (SMTP, Resend, SendGrid)
+aiosmtplib>=3.0.0
+
 # Image Processing
 Pillow==10.2.0
 imagehash==4.3.1

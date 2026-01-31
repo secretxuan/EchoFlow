@@ -13,6 +13,14 @@ from app.core.security import decode_token
 from app.core.exceptions import UnauthorizedException
 from app.infrastructure.database import async_session_maker
 
+# 尝试导入 Redis
+try:
+    from redis import Redis as RedisClient
+    REDIS_AVAILABLE = True
+except ImportError:
+    REDIS_AVAILABLE = False
+    RedisClient = None  # type: ignore
+
 # HTTP Bearer 认证
 security = HTTPBearer(auto_error=False)
 
@@ -69,4 +77,23 @@ async def get_current_user_id_optional(
 DBSession = Annotated[AsyncSession, Depends(get_db)]
 CurrentUserId = Annotated[str, Depends(get_current_user_id)]
 CurrentUserIdOptional = Annotated[Optional[str], Depends(get_current_user_id_optional)]
+
+
+def get_redis() -> Optional[RedisClient]:
+    """获取 Redis 客户端（可选）"""
+    if not REDIS_AVAILABLE:
+        return None
+    
+    try:
+        import redis
+        redis_url = getattr(settings, 'REDIS_URL', 'redis://localhost:6379/0')
+        client = redis.from_url(redis_url, decode_responses=True)
+        return client
+    except Exception as e:
+        from app.core.exceptions import AppException
+        raise AppException(
+            message="Failed to connect to Redis",
+            detail=str(e),
+            status_code=500
+        )
 
